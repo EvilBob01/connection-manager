@@ -60,12 +60,7 @@ impl App {
                     .checkbox(&mut self.store.settings.dark_mode, "Dark theme")
                     .changed()
                 {
-                    let dark = self.store.settings.dark_mode;
-                    ui.ctx().set_visuals(if dark {
-                        egui::Visuals::dark()
-                    } else {
-                        egui::Visuals::light()
-                    });
+                    super::theme::apply(ui.ctx(), self.store.settings.dark_mode);
                     self.save();
                 }
                 ui.separator();
@@ -81,11 +76,8 @@ impl App {
         });
 
         ui.horizontal(|ui| {
-            let big = |icon: &str, label: &str| {
-                egui::Button::new(RichText::new(format!("{icon}  {label}")).size(14.0))
-            };
-            if ui
-                .add(big("➕", "Session"))
+            ui.spacing_mut().item_spacing.x = 2.0;
+            if icons::tool(ui, icons::NEW_SESSION, "Session", false)
                 .on_hover_text("Create a saved session")
                 .clicked()
             {
@@ -95,16 +87,14 @@ impl App {
                     save: true,
                 });
             }
-            if ui
-                .add(big("💻", "Shell"))
+            if icons::tool(ui, icons::SHELL, "Shell", false)
                 .on_hover_text("Open a local terminal")
                 .clicked()
             {
                 self.actions
                     .push(Action::Open(Session::new(Protocol::Local)));
             }
-            if ui
-                .add(big("🔌", "Serial"))
+            if icons::tool(ui, icons::SERIAL, "Serial", false)
                 .on_hover_text("Open a serial port")
                 .clicked()
             {
@@ -114,10 +104,25 @@ impl App {
                     save: false,
                 });
             }
-            if ui.add(big("⚙", "Settings")).clicked() {
-                self.modal = Some(Modal::Settings(self.store.settings.clone()));
+            let sftp_open = self.show_sidebar && self.sidebar_tab == SidebarTab::Sftp;
+            if icons::tool(ui, icons::SFTP, "SFTP", sftp_open)
+                .on_hover_text("Browse files of the current SSH tab")
+                .clicked()
+            {
+                self.show_sidebar = true;
+                self.sidebar_tab = SidebarTab::Sftp;
             }
-            ui.menu_button(RichText::new("📋  Snippets").size(14.0), |ui| {
+            let tunnels_open = self.show_sidebar && self.sidebar_tab == SidebarTab::Tunnels;
+            if icons::tool(ui, icons::TUNNELS, "Tunnels", tunnels_open)
+                .on_hover_text("SSH tunnel manager")
+                .clicked()
+            {
+                self.show_sidebar = true;
+                self.sidebar_tab = SidebarTab::Tunnels;
+            }
+            let snippets = icons::tool(ui, icons::SNIPPETS, "Snippets", false)
+                .on_hover_text("Send a saved command");
+            egui::Popup::menu(&snippets).show(|ui| {
                 if self.store.snippets.is_empty() {
                     ui.label(RichText::new("No snippets yet").weak());
                 }
@@ -128,7 +133,7 @@ impl App {
                         "the current tab"
                     };
                     if ui
-                        .button(&sn.name)
+                        .add(icons::button(icons::SEND, &sn.name))
                         .on_hover_text(format!("Send to {target}:\n{}", sn.text))
                         .clicked()
                     {
@@ -145,34 +150,25 @@ impl App {
                     ui.close();
                 }
             });
-            let tunnels_btn = egui::Button::new(RichText::new("⇄  Tunnels").size(14.0))
-                .selected(self.show_sidebar && self.sidebar_tab == SidebarTab::Tunnels);
-            if ui
-                .add(tunnels_btn)
-                .on_hover_text("SSH tunnel manager")
-                .clicked()
-            {
-                self.show_sidebar = true;
-                self.sidebar_tab = SidebarTab::Tunnels;
-            }
-            let me = egui::Button::new(RichText::new("⚡  MultiExec").size(14.0))
-                .selected(self.multiexec);
-            if ui
-                .add(me)
+            if icons::tool(ui, icons::MULTIEXEC, "MultiExec", self.multiexec)
                 .on_hover_text("Type into all terminals in the group at once")
                 .clicked()
             {
                 self.multiexec = !self.multiexec;
             }
+            if icons::tool(ui, icons::SETTINGS, "Settings", false).clicked() {
+                self.modal = Some(Modal::Settings(self.store.settings.clone()));
+            }
             ui.separator();
-            ui.label("Quick connect:");
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.add(icons::image(icons::CONNECT, 18.0));
             let resp = ui.add(
                 egui::TextEdit::singleline(&mut self.quick)
                     .id(egui::Id::new("quick_connect"))
                     .hint_text("user@host:port   mosh://host   telnet://host   rdp://host")
                     .desired_width(280.0),
             );
-            let go = ui.button("Connect").clicked()
+            let go = ui.add(icons::button(icons::CONNECT, "Connect")).clicked()
                 || (resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
             if go {
                 match Session::from_quick(&self.quick) {
@@ -191,7 +187,8 @@ impl App {
     pub(super) fn multiexec_bar(&mut self, ui: &mut Ui) {
         let accent = Color32::from_rgb(230, 140, 20);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("⚡ MultiExec").color(accent).strong());
+            ui.add(icons::image(icons::MULTIEXEC, 18.0));
+            ui.label(RichText::new("MultiExec").color(accent).strong());
             let (live, total) = self.dock.iter_all_tabs().fold((0, 0), |(l, t), (_, tab)| {
                 (l + usize::from(tab.in_group), t + 1)
             });

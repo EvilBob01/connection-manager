@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+<defs><linearGradient id="g-proto-telnet" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#94a0b3"/><stop offset="1" stop-color="#71809a"/>
+</linearGradient></defs>
+<rect x="0.5" y="0.5" width="23" height="23" rx="5.5" fill="url(#g-proto-telnet)"/>
+<rect x="1" y="1" width="22" height="11" rx="5" fill="#ffffff" fill-opacity="0.12"/>
+<g transform="translate(4.2 4.2) scale(0.65)" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+<rect width="20" height="8" x="2" y="14" rx="2" />
+<path d="M6.01 18H6" />
+<path d="M10.01 18H10" />
+<path d="M15 10v4" />
+<path d="M17.84 7.17a4 4 0 0 0-5.66 0" />
+<path d="M20.66 4.34a8 8 0 0 0-11.31 0" />
+</g>
+</svg>

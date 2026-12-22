@@ -69,11 +69,7 @@ impl App {
                         ui.separator();
                         ui.horizontal(|ui| {
                             if ui.button("Save").clicked() {
-                                ctx.set_visuals(if s.dark_mode {
-                                    egui::Visuals::dark()
-                                } else {
-                                    egui::Visuals::light()
-                                });
+                                super::theme::apply(ctx, s.dark_mode);
                                 if s.font_path != self.store.settings.font_path {
                                     crate::fonts::install(ctx, &s.font_path);
                                 }
@@ -310,11 +306,13 @@ impl App {
                                     }
                                 });
                                 ui.horizontal(|ui| {
-                                    if ui.button("➕ New").clicked() {
+                                    if ui.add(icons::button(icons::ADD, "New")).clicked() {
                                         items.push(Snippet { name: "New snippet".into(), ..Default::default() });
                                         *selected = Some(items.len() - 1);
                                     }
-                                    if ui.add_enabled(selected.is_some(), egui::Button::new("🗑 Delete")).clicked()
+                                    if ui
+                    .add_enabled(selected.is_some(), icons::button(icons::DELETE, "Delete"))
+                    .clicked()
                                         && let Some(i) = selected.take()
                                     {
                                         items.remove(i);
@@ -334,7 +332,7 @@ impl App {
                                             .hint_text("commands, one per line"),
                                     );
                                     ui.checkbox(&mut sn.press_enter, "Press Enter after the last line");
-                                    if ui.button("▶ Send to current tab").clicked() {
+                                    if ui.add(icons::button(icons::SEND, "Send to current tab")).clicked() {
                                         self.actions.push(Action::SendText(None, sn.keystrokes()));
                                     }
                                 }
@@ -514,7 +512,15 @@ fn session_form(ui: &mut Ui, s: &mut Session, folders: &[String], locked: bool) 
             ui.label("Type");
             ui.horizontal_wrapped(|ui| {
                 for p in Protocol::ALL {
-                    ui.selectable_value(&mut s.protocol, p, format!("{} {}", p.icon(), p.label()));
+                    let on = s.protocol == p;
+                    let b = egui::Button::image_and_text(
+                        icons::image(icons::protocol(p), 18.0),
+                        p.label(),
+                    )
+                    .selected(on);
+                    if ui.add(b).clicked() {
+                        s.protocol = p;
+                    }
                 }
             });
             ui.end_row();
@@ -664,9 +670,12 @@ fn session_form(ui: &mut Ui, s: &mut Session, folders: &[String], locked: bool) 
                     ui.end_row();
                     ui.label("Password");
                     if locked {
-                        ui.label(
-                            RichText::new("🔒 locked: enter the master password first").weak(),
-                        );
+                        ui.horizontal(|ui| {
+                            ui.add(icons::image(icons::LOCK, 14.0));
+                            ui.label(
+                                RichText::new("locked: enter the master password first").weak(),
+                            );
+                        });
                     } else {
                         ui.add(egui::TextEdit::singleline(&mut s.password).password(true))
                             .on_hover_text("Typed in when the server asks. SSH keys are safer.");

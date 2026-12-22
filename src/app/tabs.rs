@@ -30,18 +30,42 @@ impl TabViewer for Viewer<'_> {
             }
             _ => tab.session.display_name(),
         };
-        let mut name = format!("{} {}", tab.session.protocol.icon(), label);
-        if tab.term.log_path().is_some() {
-            name = format!("● {name}");
-        }
-        if self.multiexec && tab.in_group {
-            name = format!("⚡ {name}");
-        }
-        if tab.term.is_exited() {
-            RichText::new(name).color(Color32::GRAY).italics().into()
+        // Tab titles are text only, so the session type shows as a square
+        // in its badge colour; then the logging and MultiExec markers.
+        let exited = tab.term.is_exited();
+        let mut job = egui::text::LayoutJob::default();
+        let font = egui::FontId::proportional(13.0);
+        let mut part = |text: &str, color: Color32, italics: bool| {
+            job.append(
+                text,
+                0.0,
+                egui::TextFormat {
+                    font_id: font.clone(),
+                    color,
+                    italics,
+                    ..Default::default()
+                },
+            );
+        };
+        let text = if exited {
+            Color32::GRAY
         } else {
-            name.into()
+            Color32::PLACEHOLDER
+        };
+        let marker = if exited {
+            Color32::GRAY
+        } else {
+            tab.session.protocol.color()
+        };
+        part("■ ", marker, false);
+        if self.multiexec && tab.in_group {
+            part("⚡", Color32::from_rgb(230, 140, 20), false);
         }
+        if tab.term.log_path().is_some() {
+            part("● ", Color32::from_rgb(220, 60, 60), false);
+        }
+        part(&label, text, exited);
+        job.into()
     }
 
     fn ui(&mut self, ui: &mut Ui, tab: &mut Tab) {
@@ -49,7 +73,9 @@ impl TabViewer for Viewer<'_> {
         if exited {
             let resp = ui.horizontal(|ui| {
                 ui.label(RichText::new("Session stopped.").color(Color32::from_rgb(220, 120, 0)));
-                let r = ui.button("⟳ Reconnect (R)").clicked();
+                let r = ui
+                    .add(icons::button(icons::RECONNECT, "Reconnect (R)"))
+                    .clicked();
                 let c = ui.button("Close tab (Enter)").clicked();
                 (r, c)
             });

@@ -187,9 +187,9 @@ The packages are built against glibc 2.28, so they install on Debian 10+, Ubuntu
 RHEL/Rocky/Alma 8+, Fedora and openSUSE Leap 15+ (x86_64).
 
 ```sh
-sudo apt install ./connection-manager_0.2.1-1_amd64.deb     # Debian, Ubuntu
-sudo dnf install ./connection-manager-0.2.1-1.x86_64.rpm    # Fedora, RHEL
-sudo zypper install ./connection-manager-0.2.1-1.x86_64.rpm # openSUSE
+sudo apt install ./connection-manager_0.3.0-1_amd64.deb     # Debian, Ubuntu
+sudo dnf install ./connection-manager-0.3.0-1.x86_64.rpm    # Fedora, RHEL
+sudo zypper install ./connection-manager-0.3.0-1.x86_64.rpm # openSUSE
 ```
 
 `apt`/`dnf` also pull in what Connection Manager loads at run time (xkbcommon, OpenGL/EGL) and the recommended
@@ -291,6 +291,8 @@ same machine (`ps`), so on shared machines leave `/p:{password}` out and type it
 | `src/app/sidebar.rs` | Session tree, SFTP pane, tunnels pane, start screen |
 | `src/app/dialogs.rs` | Dialogs: session editor, settings, tunnels, import, confirmations |
 | `src/app/tabs.rs` | Terminal tabs: titles, tab menu, closing |
+| `src/app/icons.rs` | Colour icons and the toolbar/icon buttons built from them |
+| `src/app/theme.rs` | Light and dark themes: button shapes, colours, spacing |
 | `src/terminal.rs` | Terminal widget: PTY/serial I/O, rendering, keyboard and mouse |
 | `src/sftp.rs` | SFTP browser: drives the system `sftp`, file table |
 | `src/tunnel.rs` | Tunnel manager: saved forwards, `ssh -N` processes, status |
@@ -303,6 +305,8 @@ same machine (`ps`), so on shared machines leave `/p:{password}` out and type it
 | `src/mobaxterm.rs` | Reader for MobaXterm `.mxtsessions` exports |
 | `src/putty.rs` | Reader for PuTTY sessions (registry export, `.reg` files, `~/.putty/sessions`) |
 | `src/fonts.rs` | System fallback fonts |
+| `build.rs` | Embeds the icon and version details in the Windows `.exe` |
+| `tools/make_icons.py` | Regenerates `assets/icons/` from [Lucide](https://lucide.dev) (`npm pack lucide-static`) |
 
 `cargo test` covers argument building, quick-connect parsing, key encoding, autofill, config round-trips
 and GCM import (checked against output from the original `pyAES.py`). Where OpenSSH's `sftp-server` is
@@ -314,4 +318,5 @@ against a local server, with no network involved.
 MIT; see [LICENSE](LICENSE). Versions up to 0.2.0 (including gcm-rs 0.1.0) were released under the
 GPL-3.0. The GCM password import includes a port of pyAES by Brandon Sterne (MIT), whose notice is in
 `LICENSE`. Thanks to Renzo Bertuzzi's [GNOME Connection Manager](https://github.com/kuthulux/gnome-connection-manager),
-which this app started from.
+which this app started from. The toolbar, tree and button icons are made from [Lucide](https://lucide.dev)
+icons (ISC licence, notice in `LICENSE`).

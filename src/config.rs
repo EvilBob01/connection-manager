@@ -52,16 +52,18 @@ impl Protocol {
         }
     }
 
-    pub fn icon(self) -> &'static str {
-        match self {
-            Protocol::Ssh => "🔐",
-            Protocol::Telnet => "📟",
-            Protocol::Serial => "🔌",
-            Protocol::Rdp => "🖥",
-            Protocol::Vnc => "🖵",
-            Protocol::Local => "💻",
-            Protocol::Mosh => "📡",
-        }
+    /// The colour of this type's badge (assets/icons/proto-*.svg).
+    pub fn color(self) -> eframe::egui::Color32 {
+        let (r, g, b) = match self {
+            Protocol::Ssh => (59, 130, 246),
+            Protocol::Telnet => (113, 128, 154),
+            Protocol::Serial => (234, 88, 12),
+            Protocol::Rdp => (14, 165, 233),
+            Protocol::Vnc => (139, 92, 246),
+            Protocol::Local => (34, 163, 82),
+            Protocol::Mosh => (13, 148, 136),
+        };
+        eframe::egui::Color32::from_rgb(r, g, b)
     }
 
     pub fn default_port(self) -> u16 {

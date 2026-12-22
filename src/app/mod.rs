@@ -145,11 +145,7 @@ enum SidebarTab {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, store: Store) -> Self {
         crate::fonts::install(&cc.egui_ctx, &store.settings.font_path);
-        cc.egui_ctx.set_visuals(if store.settings.dark_mode {
-            egui::Visuals::dark()
-        } else {
-            egui::Visuals::light()
-        });
+        theme::apply(&cc.egui_ctx, store.settings.dark_mode);
         let mut app = Self {
             store,
             dock: DockState::new(Vec::new()),
@@ -552,8 +548,10 @@ impl App {
 }
 
 mod dialogs;
+pub(crate) mod icons;
 mod sidebar;
 mod tabs;
+mod theme;
 mod toolbar;
 
 use tabs::Viewer;
@@ -594,7 +592,8 @@ impl eframe::App for App {
                 let (up, running) = (self.tunnels.up_count(), self.tunnels.running_count());
                 if running > 0 {
                     ui.separator();
-                    let text = format!("⇄ {up}/{running} tunnel(s) up");
+                    ui.add(icons::image(icons::TUNNELS, 14.0));
+                    let text = format!("{up}/{running} tunnel(s) up");
                     if ui.link(text).clicked() {
                         self.show_sidebar = true;
                         self.sidebar_tab = SidebarTab::Tunnels;
@@ -602,7 +601,13 @@ impl eframe::App for App {
                 }
                 if self.store.is_locked()
                     && ui
-                        .link("🔒 Saved passwords locked")
+                        .add(
+                            egui::Button::image_and_text(
+                                icons::image(icons::LOCK, 14.0),
+                                "Saved passwords locked",
+                            )
+                            .frame_when_inactive(false),
+                        )
                         .on_hover_text("Enter the master password to use saved passwords")
                         .clicked()
                 {
@@ -632,29 +637,35 @@ impl eframe::App for App {
             self.store.settings.sidebar_width = resp.response.rect.width();
         }
 
-        egui::CentralPanel::default()
-            .frame(egui::Frame::NONE)
-            .show(ui, |ui| {
-                if self.dock.iter_all_tabs().next().is_none() {
-                    self.welcome(ui);
-                    return;
-                }
-                let mut style = Style::from_egui(ui.style().as_ref());
-                style.tab_bar.fill_tab_bar = true;
-                let mut viewer = Viewer {
-                    settings: &self.store.settings,
-                    actions: &mut self.actions,
-                    modal: &mut self.modal,
-                    multiexec: self.multiexec,
-                    snippets: &self.store.snippets,
-                    focused_tab: &mut self.last_focused_tab,
-                };
-                DockArea::new(&mut self.dock)
-                    .style(style)
-                    .show_leaf_collapse_buttons(false)
-                    .show_leaf_close_all_buttons(false)
-                    .show_inside(ui, &mut viewer);
-            });
+        // The start screen gets the theme's background; with tabs open the
+        // dock draws its own.
+        let empty = self.dock.iter_all_tabs().next().is_none();
+        let frame = if empty {
+            egui::Frame::central_panel(ui.style())
+        } else {
+            egui::Frame::NONE
+        };
+        egui::CentralPanel::default().frame(frame).show(ui, |ui| {
+            if empty {
+                self.welcome(ui);
+                return;
+            }
+            let mut style = Style::from_egui(ui.style().as_ref());
+            style.tab_bar.fill_tab_bar = true;
+            let mut viewer = Viewer {
+                settings: &self.store.settings,
+                actions: &mut self.actions,
+                modal: &mut self.modal,
+                multiexec: self.multiexec,
+                snippets: &self.store.snippets,
+                focused_tab: &mut self.last_focused_tab,
+            };
+            DockArea::new(&mut self.dock)
+                .style(style)
+                .show_leaf_collapse_buttons(false)
+                .show_leaf_close_all_buttons(false)
+                .show_inside(ui, &mut viewer);
+        });
         self.mirror_input();
 
         self.modal_ui(ctx);

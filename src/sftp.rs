@@ -18,6 +18,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use anyhow::{Result, anyhow};
+
+use crate::app::icons;
 use eframe::egui::{self, Color32, Key, RichText, Sense, Ui};
 use egui_extras::{Column, TableBuilder};
 
@@ -562,19 +564,13 @@ impl Browser {
 
         ui.horizontal(|ui| {
             ui.add_enabled_ui(!self.closed, |ui| {
-                if ui
-                    .small_button("⬆")
-                    .on_hover_text("Parent folder")
-                    .clicked()
-                {
+                if icons::small(ui, icons::UP, "Parent folder").clicked() {
                     self.cd("..".into());
                 }
-                if ui.small_button("🏠").on_hover_text("Home folder").clicked()
-                    && !self.home.is_empty()
-                {
+                if icons::small(ui, icons::HOME, "Home folder").clicked() && !self.home.is_empty() {
                     self.cd(self.home.clone());
                 }
-                if ui.small_button("⟳").on_hover_text("Refresh").clicked() {
+                if icons::small(ui, icons::REFRESH, "Refresh").clicked() {
                     self.send(Op::List(None));
                 }
             });
@@ -596,7 +592,7 @@ impl Browser {
         ui.horizontal_wrapped(|ui| {
             ui.add_enabled_ui(!self.closed, |ui| {
                 if ui
-                    .button("⬆ Upload")
+                    .add(icons::button(icons::UPLOAD, "Upload"))
                     .on_hover_text("Upload files (or drop them here)")
                     .clicked()
                     && let Some(files) = rfd::FileDialog::new()
@@ -607,30 +603,22 @@ impl Browser {
                 }
                 let sel = self.selected_entries();
                 if ui
-                    .add_enabled(!sel.is_empty(), egui::Button::new("⬇ Download"))
+                    .add_enabled(!sel.is_empty(), icons::button(icons::DOWNLOAD, "Download"))
                     .clicked()
                 {
                     self.download(sel.clone(), download_dir);
                 }
-                if ui.button("📁+").on_hover_text("New folder").clicked() {
+                if icons::small(ui, icons::NEW_FOLDER, "New folder").clicked() {
                     self.input = Some(Input::Mkdir(String::new()));
                 }
-                if ui
-                    .add_enabled(sel.len() == 1, egui::Button::new("✏"))
-                    .on_hover_text("Rename")
-                    .clicked()
-                {
+                if icons::small_enabled(ui, sel.len() == 1, icons::RENAME, "Rename").clicked() {
                     let name = sel[0].name.clone();
                     self.input = Some(Input::Rename {
                         from: name.clone(),
                         to: name,
                     });
                 }
-                if ui
-                    .add_enabled(!sel.is_empty(), egui::Button::new("🗑"))
-                    .on_hover_text("Delete")
-                    .clicked()
-                {
+                if icons::small_enabled(ui, !sel.is_empty(), icons::DELETE, "Delete").clicked() {
                     self.input = Some(Input::ConfirmDelete(sel));
                 }
             });
@@ -655,7 +643,10 @@ impl Browser {
             self.opened = None;
         }
         if self.closed {
-            if ui.button("⟳ Reconnect").clicked() {
+            if ui
+                .add(icons::button(icons::RECONNECT, "Reconnect"))
+                .clicked()
+            {
                 reconnect = true;
             }
             return reconnect;
@@ -684,7 +675,9 @@ impl Browser {
                         self.send(Op::Mkdir(name.trim().to_string()));
                         keep = false;
                     }
-                    if ui.button("✖").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                    if icons::small(ui, icons::CLOSE, "Cancel").clicked()
+                        || ui.input(|i| i.key_pressed(Key::Escape))
+                    {
                         keep = false;
                     }
                 });
@@ -704,7 +697,9 @@ impl Browser {
                         self.send(Op::Rename(from.clone(), to.trim().to_string()));
                         keep = false;
                     }
-                    if ui.button("✖").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                    if icons::small(ui, icons::CLOSE, "Cancel").clicked()
+                        || ui.input(|i| i.key_pressed(Key::Escape))
+                    {
                         keep = false;
                     }
                 });
@@ -760,17 +755,14 @@ impl Browser {
                     row.set_selected(self.selected.contains(&e.name));
                     row.col(|ui| {
                         let icon = if e.is_dir {
-                            "📁"
+                            icons::FOLDER
                         } else if e.is_link {
-                            "🔗"
+                            icons::LINK
                         } else {
-                            "📄"
+                            icons::FILE
                         };
-                        ui.add(
-                            egui::Label::new(format!("{icon} {}", e.name))
-                                .selectable(false)
-                                .truncate(),
-                        );
+                        ui.add(icons::image(icon, 16.0));
+                        ui.add(egui::Label::new(&e.name).selectable(false).truncate());
                     });
                     row.col(|ui| {
                         if !e.is_dir {

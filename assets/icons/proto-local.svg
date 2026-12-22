@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+<defs><linearGradient id="g-proto-local" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#59ba7d"/><stop offset="1" stop-color="#22a352"/>
+</linearGradient></defs>
+<rect x="0.5" y="0.5" width="23" height="23" rx="5.5" fill="url(#g-proto-local)"/>
+<rect x="1" y="1" width="22" height="11" rx="5" fill="#ffffff" fill-opacity="0.12"/>
+<g transform="translate(4.2 4.2) scale(0.65)" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+<path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16" />
+</g>
+</svg>

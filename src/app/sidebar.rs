@@ -5,9 +5,23 @@ use super::*;
 impl App {
     pub(super) fn sidebar(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.sidebar_tab, SidebarTab::Sessions, "☰ Sessions");
-            ui.selectable_value(&mut self.sidebar_tab, SidebarTab::Sftp, "📁 SFTP");
-            ui.selectable_value(&mut self.sidebar_tab, SidebarTab::Tunnels, "⇄ Tunnels");
+            for (tab, icon, label) in [
+                (SidebarTab::Sessions, icons::SESSIONS, "Sessions"),
+                (SidebarTab::Sftp, icons::SFTP, "SFTP"),
+                (SidebarTab::Tunnels, icons::TUNNELS, "Tunnels"),
+            ] {
+                let on = self.sidebar_tab == tab;
+                if ui
+                    .add(
+                        icons::button(icon, label)
+                            .selected(on)
+                            .frame_when_inactive(on),
+                    )
+                    .clicked()
+                {
+                    self.sidebar_tab = tab;
+                }
+            }
         });
         ui.separator();
         match self.sidebar_tab {
@@ -36,9 +50,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.heading("Tunnels");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let add = ui
-                    .add_enabled(has_ssh, egui::Button::new("➕").small())
-                    .on_hover_text("New tunnel")
+                let add = icons::small_enabled(ui, has_ssh, icons::ADD, "New tunnel")
                     .on_disabled_hover_text("Save an SSH session first; tunnels run through one");
                 if add.clicked() {
                     let mut tunnel = Tunnel::new();
@@ -61,21 +73,21 @@ impl App {
             ui.label(
                 RichText::new(
                     "Port forwards that run on their own, without a terminal tab. \
-                     Add one with ➕.",
+                     Add one with the + button.",
                 )
                 .weak(),
             );
             return;
         }
         ui.horizontal(|ui| {
-            if ui.small_button("▶ Start all").clicked() {
+            if ui.add(icons::button(icons::PLAY, "Start all")).clicked() {
                 for t in self.store.tunnels.clone() {
                     if !self.tunnels.is_running(t.id) {
                         self.start_tunnel(&t);
                     }
                 }
             }
-            if ui.small_button("■ Stop all").clicked() {
+            if ui.add(icons::button(icons::STOP, "Stop all")).clicked() {
                 self.store
                     .tunnels
                     .iter()
@@ -103,9 +115,11 @@ impl App {
                         .unwrap_or_else(|| "missing session".into());
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("●").color(dot)).on_hover_text(tip);
-                        let toggle = ui
-                            .small_button(if running { "■" } else { "▶" })
-                            .on_hover_text(if running { "Stop" } else { "Start" });
+                        let toggle = if running {
+                            icons::small(ui, icons::STOP, "Stop")
+                        } else {
+                            icons::small(ui, icons::PLAY, "Start")
+                        };
                         let name = ui
                             .add(
                                 egui::Label::new(RichText::new(t.display_name()).strong())
@@ -193,14 +207,10 @@ impl App {
             ui.label(RichText::new("Select an SSH tab to browse its files.").weak());
             return;
         };
-        ui.label(
-            RichText::new(format!(
-                "{} {}",
-                session.protocol.icon(),
-                session.display_name()
-            ))
-            .strong(),
-        );
+        ui.horizontal(|ui| {
+            ui.add(icons::image(icons::protocol(session.protocol), 18.0));
+            ui.label(RichText::new(session.display_name()).strong());
+        });
         let settings = &self.store.settings;
         let browser = self
             .browsers
@@ -235,7 +245,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.heading("Sessions");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("➕").on_hover_text("New session").clicked() {
+                if icons::small(ui, icons::ADD, "New session").clicked() {
                     self.modal = Some(Modal::Edit {
                         session: Session::new(Protocol::Ssh),
                         is_new: true,
@@ -244,11 +254,14 @@ impl App {
                 }
             });
         });
-        ui.add(
-            egui::TextEdit::singleline(&mut self.filter)
-                .hint_text("🔍 Filter")
-                .desired_width(f32::INFINITY),
-        );
+        ui.horizontal(|ui| {
+            ui.add(icons::image(icons::SEARCH, 16.0));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.filter)
+                    .hint_text("Filter")
+                    .desired_width(f32::INFINITY),
+            );
+        });
         ui.separator();
 
         let filter = self.filter.to_lowercase();
@@ -315,8 +328,15 @@ impl App {
             if expand_all {
                 state.set_open(true);
             }
+            let is_open = state.is_open();
             let header = state.show_header(ui, |ui| {
-                ui.label(format!("📁 {child}"));
+                let icon = if is_open {
+                    icons::FOLDER_OPEN
+                } else {
+                    icons::FOLDER
+                };
+                ui.add(icons::image(icon, 16.0));
+                ui.label(RichText::new(&child).strong());
             });
             let now_open = header.is_open();
             header.body(|ui| self.folder_ui(ui, &path, sessions, expand_all));
@@ -334,8 +354,14 @@ impl App {
             .iter()
             .filter(|s| s.folder.trim_matches('/') == folder)
         {
-            let label = format!("{} {}", s.protocol.icon(), s.display_name());
-            let resp = ui.selectable_label(false, label);
+            let resp = ui.add(
+                egui::Button::image_and_text(
+                    icons::image(icons::protocol(s.protocol), 18.0),
+                    s.display_name(),
+                )
+                .frame_when_inactive(false)
+                .min_size(egui::vec2(ui.available_width(), 24.0)),
+            );
             let resp = if s.description.is_empty() && s.host.is_empty() {
                 resp
             } else {
@@ -386,37 +412,27 @@ impl App {
             );
             ui.add_space(24.0);
             ui.horizontal(|ui| {
-                let w = 520.0_f32.min(ui.available_width());
+                let w = 330.0_f32.min(ui.available_width());
                 ui.add_space((ui.available_width() - w).max(0.0) / 2.0);
-                let size = egui::vec2(120.0, 60.0);
-                if ui
-                    .add_sized(size, egui::Button::new("➕\nNew session"))
-                    .clicked()
-                {
+                if icons::tool(ui, icons::NEW_SESSION, "New session", false).clicked() {
                     self.modal = Some(Modal::Edit {
                         session: Session::new(Protocol::Ssh),
                         is_new: true,
                         save: true,
                     });
                 }
-                if ui
-                    .add_sized(size, egui::Button::new("💻\nLocal shell"))
-                    .clicked()
-                {
+                if icons::tool(ui, icons::SHELL, "Local shell", false).clicked() {
                     self.actions
                         .push(Action::Open(Session::new(Protocol::Local)));
                 }
-                if ui
-                    .add_sized(size, egui::Button::new("🔌\nSerial port"))
-                    .clicked()
-                {
+                if icons::tool(ui, icons::SERIAL, "Serial port", false).clicked() {
                     self.modal = Some(Modal::Edit {
                         session: Session::new(Protocol::Serial),
                         is_new: true,
                         save: false,
                     });
                 }
-                let import = ui.add_sized(size, egui::Button::new("📥\nImport…"));
+                let import = icons::tool(ui, icons::IMPORT, "Import…", false);
                 egui::Popup::menu(&import).show(|ui| self.import_menu(ui));
             });
             ui.add_space(16.0);
