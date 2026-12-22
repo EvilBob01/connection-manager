@@ -511,7 +511,10 @@ fn session_form(ui: &mut Ui, s: &mut Session, folders: &[String], locked: bool) 
         .show(ui, |ui| {
             ui.label("Type");
             ui.horizontal_wrapped(|ui| {
-                for p in Protocol::ALL {
+                for p in Protocol::ALL
+                    .into_iter()
+                    .filter(|p| !WEB || matches!(p, Protocol::Ssh | Protocol::Telnet))
+                {
                     let on = s.protocol == p;
                     let b = egui::Button::image_and_text(
                         icons::image(icons::protocol(p), 18.0),
@@ -556,18 +559,13 @@ fn session_form(ui: &mut Ui, s: &mut Session, folders: &[String], locked: bool) 
                         egui::ComboBox::from_id_salt("ports")
                             .selected_text("")
                             .width(24.0)
-                            .show_ui(ui, |ui| match serialport::available_ports() {
-                                Ok(ports) if !ports.is_empty() => {
-                                    for p in ports {
-                                        ui.selectable_value(
-                                            &mut s.host,
-                                            p.port_name.clone(),
-                                            &p.port_name,
-                                        );
-                                    }
-                                }
-                                _ => {
+                            .show_ui(ui, |ui| {
+                                let ports = serial_ports();
+                                if ports.is_empty() {
                                     ui.label("No ports found");
+                                }
+                                for p in ports {
+                                    ui.selectable_value(&mut s.host, p.clone(), &p);
                                 }
                             });
                     });
@@ -884,7 +882,11 @@ fn settings_form(ui: &mut Ui, s: &mut Settings) {
     egui::ScrollArea::vertical()
         .max_height(ui.ctx().content_rect().height() * 0.7)
         .show(ui, |ui| {
-            settings_grid(ui, s);
+            if cfg!(target_arch = "wasm32") {
+                web_settings_grid(ui, s);
+            } else {
+                settings_grid(ui, s);
+            }
             ui.separator();
             shortcuts_form(ui, s);
         });
@@ -941,6 +943,69 @@ fn shortcuts_form(ui: &mut Ui, s: &mut Settings) {
             s.shortcuts.clear();
         }
     });
+}
+
+/// The settings that mean something in the browser version.
+fn web_settings_grid(ui: &mut Ui, s: &mut Settings) {
+    egui::Grid::new("web_settings_form")
+        .num_columns(2)
+        .spacing([12.0, 6.0])
+        .show(ui, |ui| {
+            ui.label("Font size");
+            ui.add(egui::Slider::new(&mut s.font_size, 8.0..=32.0));
+            ui.end_row();
+            ui.label("Scrollback lines");
+            ui.add(
+                egui::DragValue::new(&mut s.scrollback)
+                    .range(100..=200_000)
+                    .speed(100),
+            );
+            ui.end_row();
+            ui.label("");
+            ui.checkbox(&mut s.dark_mode, "Dark theme");
+            ui.end_row();
+            ui.label("");
+            ui.checkbox(&mut s.copy_on_select, "Copy on select");
+            ui.end_row();
+            ui.label("");
+            ui.checkbox(&mut s.confirm_close_tab, "Ask before closing a tab");
+            ui.end_row();
+            ui.label("Relay");
+            ui.add(
+                egui::TextEdit::singleline(&mut s.relay_url)
+                    .hint_text("/relay on this server")
+                    .desired_width(320.0),
+            )
+            .on_hover_text(
+                "The WebSocket relay that SSH and Telnet connect through, \
+                 e.g. wss://example.net/relay",
+            );
+            ui.end_row();
+            ui.label("Relay token");
+            ui.add(
+                egui::TextEdit::singleline(&mut s.relay_token)
+                    .password(true)
+                    .hint_text("only if the relay was started with --token")
+                    .desired_width(320.0),
+            );
+            ui.end_row();
+            ui.label("Host keys");
+            if ui
+                .button("Forget saved host keys")
+                .on_hover_text(
+                    "Use when a server's key has really changed. Every server's key is \
+                     remembered again on its next connection.",
+                )
+                .clicked()
+            {
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let n = crate::web::forget_host_keys();
+                    log::info!("forgot {n} host key(s)");
+                }
+            }
+            ui.end_row();
+        });
 }
 
 fn settings_grid(ui: &mut Ui, s: &mut Settings) {
@@ -1065,4 +1130,18 @@ fn settings_grid(ui: &mut Ui, s: &mut Settings) {
             );
             ui.end_row();
         });
+}
+
+/// Serial ports to offer in the session editor.
+fn serial_ports() -> Vec<String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        serialport::available_ports()
+            .map(|ports| ports.into_iter().map(|p| p.port_name).collect())
+            .unwrap_or_default()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        Vec::new()
+    }
 }

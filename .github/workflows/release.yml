@@ -1,7 +1,7 @@
 name: connection-manager release
 
 # Push a tag such as v0.1.0 to publish a GitHub release with the
-# .deb, .rpm and Windows .exe attached.
+# .deb, .rpm, Windows .exe and the browser version (web app + relay) attached.
 on:
   push:
     tags: ["v*"]
@@ -10,7 +10,27 @@ permissions:
   contents: write
 
 jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy
+      - id: bindgen
+        run: echo "version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/version = "\(.*\)"/\1/p;}' Cargo.lock)" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ steps.bindgen.outputs.version }}
+      - run: ./web/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: web/dist
+
   linux:
+    needs: web
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -20,36 +40,52 @@ jobs:
           tool: cargo-deb,cargo-generate-rpm,cargo-zigbuild
       - name: Check the tag matches Cargo.toml
         run: |
-          want="v$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')"
+          want="v$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "connection-manager") | .version')"
           test "$GITHUB_REF_NAME" = "$want" || { echo "tag $GITHUB_REF_NAME != $want"; exit 1; }
       - name: Build .deb and .rpm (against glibc 2.28)
         run: |
           pip install ziglang
-          cargo zigbuild --release --target x86_64-unknown-linux-gnu.2.28
+          cargo zigbuild --release --workspace --target x86_64-unknown-linux-gnu.2.28
           # The packages promise glibc >= 2.28; fail if a change raises that.
           newest=$(objdump -T target/x86_64-unknown-linux-gnu/release/connection-manager | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
           echo "newest glibc symbol: $newest"
           test "$(printf '%s\nGLIBC_2.28\n' "$newest" | sort -V | tail -1)" = GLIBC_2.28
           cargo deb --no-build --target x86_64-unknown-linux-gnu
           cargo generate-rpm --target x86_64-unknown-linux-gnu --payload-compress gzip
+      - uses: actions/download-artifact@v4
+        with:
+          name: web
+          path: bundle/web
+      - name: Bundle the browser version
+        run: |
+          cp target/x86_64-unknown-linux-gnu/release/connection-manager-relay README.md LICENSE bundle/
+          tar -C bundle -czf "connection-manager-web-${GITHUB_REF_NAME#v}-linux-x86_64.tar.gz" .
       - uses: actions/upload-artifact@v4
         with:
           name: linux
           path: |
+            connection-manager-web-*.tar.gz
             target/x86_64-unknown-linux-gnu/debian/*.deb
             target/x86_64-unknown-linux-gnu/generate-rpm/*.rpm
 
   windows:
+    needs: web
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo build --release
+      - run: cargo build --release --workspace
+      - uses: actions/download-artifact@v4
+        with:
+          name: web
+          path: bundle/web
       - name: Zip
         shell: pwsh
         run: |
           $v = $env:GITHUB_REF_NAME -replace '^v', ''
           Compress-Archive -Path target/release/connection-manager.exe, README.md, LICENSE -DestinationPath "connection-manager-$v-windows-x86_64.zip"
+          Copy-Item target/release/connection-manager-relay.exe, README.md, LICENSE bundle/
+          Compress-Archive -Path bundle/* -DestinationPath "connection-manager-web-$v-windows-x86_64.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: windows
@@ -62,6 +98,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
+          pattern: '{linux,windows}'
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
@@ -69,4 +106,5 @@ jobs:
             dist/**/*.deb
             dist/**/*.rpm
             dist/**/*.zip
+            dist/**/*.tar.gz
           generate_release_notes: true

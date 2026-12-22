@@ -9,7 +9,15 @@ const ACCENT: Color32 = Color32::from_rgb(59, 130, 246);
 /// Install the theme (and the SVG loader the icons need) on `ctx`.
 pub fn apply(ctx: &egui::Context, dark: bool) {
     egui_extras::install_image_loaders(ctx);
-    ctx.set_visuals(visuals(dark));
+    // Style both themes and pick one: otherwise egui (in the browser, where
+    // it follows the system theme) can show the one that was not styled.
+    ctx.set_visuals_of(egui::Theme::Dark, visuals(true));
+    ctx.set_visuals_of(egui::Theme::Light, visuals(false));
+    ctx.set_theme(if dark {
+        egui::Theme::Dark
+    } else {
+        egui::Theme::Light
+    });
     ctx.all_styles_mut(|s| {
         s.spacing.button_padding = egui::vec2(8.0, 4.0);
         s.spacing.item_spacing = egui::vec2(6.0, 5.0);

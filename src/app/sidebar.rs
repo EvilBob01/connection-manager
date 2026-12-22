@@ -5,11 +5,12 @@ use super::*;
 impl App {
     pub(super) fn sidebar(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            for (tab, icon, label) in [
+            let tabs = [
                 (SidebarTab::Sessions, icons::SESSIONS, "Sessions"),
                 (SidebarTab::Sftp, icons::SFTP, "SFTP"),
                 (SidebarTab::Tunnels, icons::TUNNELS, "Tunnels"),
-            ] {
+            ];
+            for (tab, icon, label) in tabs.into_iter().take(if WEB { 1 } else { 3 }) {
                 let on = self.sidebar_tab == tab;
                 if ui
                     .add(
@@ -196,6 +197,13 @@ impl App {
     /// File browser for the SSH session in the focused tab, like MobaXterm's
     /// SFTP pane. It opens its own connection with the system sftp client.
     pub(super) fn sftp_ui(&mut self, ui: &mut Ui) {
+        if cfg!(target_arch = "wasm32") {
+            ui.label(
+                RichText::new("The SFTP browser is not available in the browser version yet.")
+                    .weak(),
+            );
+            return;
+        }
         let active = self
             .dock
             .find_active_focused()
@@ -284,7 +292,9 @@ impl App {
             .show(ui, |ui| {
                 if self.store.sessions.is_empty() {
                     ui.label(RichText::new("No saved sessions yet.").weak());
-                    ui.menu_button("Import sessions…", |ui| self.import_menu(ui));
+                    if !WEB {
+                        ui.menu_button("Import sessions…", |ui| self.import_menu(ui));
+                    }
                 }
                 self.folder_ui(ui, "", &sessions, !filter.is_empty());
             });
@@ -408,7 +418,12 @@ impl App {
             ui.add_space(ui.available_height() * 0.2);
             ui.heading(RichText::new("Connection Manager").size(28.0));
             ui.label(
-                RichText::new("SSH · Mosh · Telnet · Serial · RDP · VNC · Local shell").weak(),
+                RichText::new(if WEB {
+                    "SSH · Telnet, in your browser"
+                } else {
+                    "SSH · Mosh · Telnet · Serial · RDP · VNC · Local shell"
+                })
+                .weak(),
             );
             ui.add_space(24.0);
             ui.horizontal(|ui| {
@@ -421,19 +436,21 @@ impl App {
                         save: true,
                     });
                 }
-                if icons::tool(ui, icons::SHELL, "Local shell", false).clicked() {
+                if !WEB && icons::tool(ui, icons::SHELL, "Local shell", false).clicked() {
                     self.actions
                         .push(Action::Open(Session::new(Protocol::Local)));
                 }
-                if icons::tool(ui, icons::SERIAL, "Serial port", false).clicked() {
+                if !WEB && icons::tool(ui, icons::SERIAL, "Serial port", false).clicked() {
                     self.modal = Some(Modal::Edit {
                         session: Session::new(Protocol::Serial),
                         is_new: true,
                         save: false,
                     });
                 }
-                let import = icons::tool(ui, icons::IMPORT, "Import…", false);
-                egui::Popup::menu(&import).show(|ui| self.import_menu(ui));
+                if !WEB {
+                    let import = icons::tool(ui, icons::IMPORT, "Import…", false);
+                    egui::Popup::menu(&import).show(|ui| self.import_menu(ui));
+                }
             });
             ui.add_space(16.0);
             ui.label(

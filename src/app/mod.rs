@@ -15,6 +15,10 @@ use crate::shortcuts::Command;
 use crate::terminal::Terminal;
 use crate::tunnel::{Status as TunnelStatus, Tunnel, TunnelKind, TunnelManager};
 
+/// True in the browser build, which has SSH and Telnet only (no local
+/// programs, serial ports, SFTP or tunnels).
+pub(crate) const WEB: bool = cfg!(target_arch = "wasm32");
+
 pub struct Tab {
     id: u64,
     session: Session,
@@ -390,9 +394,13 @@ impl App {
         }
     }
 
-    /// Start a session. Terminal protocols return a tab; RDP/VNC launch an
-    /// external client and return None.
-    fn connect(&mut self, ctx: &egui::Context, session: Session) -> Option<Tab> {
+    /// Start a session's program, device or built-in client (desktop).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn launch(
+        &mut self,
+        ctx: &egui::Context,
+        session: &Session,
+    ) -> anyhow::Result<Option<Terminal>> {
         // Windows has no X server or DISPLAY of its own; provide both for -X.
         let mut env = Vec::new();
         if cfg!(windows) && session.x11 && session.protocol == Protocol::Ssh {
@@ -402,7 +410,7 @@ impl App {
             }
         }
         let settings = &self.store.settings;
-        let result = launch::build(&session, settings).and_then(|l| match l {
+        launch::build(session, settings).and_then(|l| match l {
             Launch::Pty {
                 program,
                 args,
@@ -427,7 +435,17 @@ impl App {
             Launch::External { program, args } => {
                 launch::spawn_external(&program, &args).map(|_| None)
             }
-        });
+        })
+    }
+
+    /// Start a session. Terminal protocols return a tab; RDP/VNC launch an
+    /// external client and return None.
+    fn connect(&mut self, ctx: &egui::Context, session: Session) -> Option<Tab> {
+        #[cfg(target_arch = "wasm32")]
+        let result = crate::web::open(ctx, &session, &self.store.settings).map(Some);
+        #[cfg(not(target_arch = "wasm32"))]
+        let result = self.launch(ctx, &session);
+        let settings = &self.store.settings;
         match result {
             Ok(Some(mut term)) => {
                 term.set_colors(

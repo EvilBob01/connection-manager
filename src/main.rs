@@ -1,3 +1,4 @@
+#![cfg_attr(target_arch = "wasm32", allow(dead_code, unused_imports))]
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod app;
@@ -13,6 +14,10 @@ mod shortcuts;
 mod telnet;
 mod terminal;
 mod tunnel;
+#[cfg(target_arch = "wasm32")]
+mod web;
+#[cfg(target_arch = "wasm32")]
+mod webfs;
 mod x11;
 
 const USAGE: &str = "usage: connection-manager [SESSION | [proto://][user@]host[:port]]...
@@ -20,6 +25,7 @@ const USAGE: &str = "usage: connection-manager [SESSION | [proto://][user@]host[
 Opens a tab for each argument: the name of a saved session, or an address
 in quick-connect form (ssh is the default protocol).";
 
+#[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
     if let Some(code) = launch::askpass() {
         std::process::exit(code);
@@ -64,4 +70,35 @@ fn main() -> eframe::Result {
             Ok(Box::new(app))
         }),
     )
+}
+
+/// The browser build: draw into the page's canvas. Sessions are kept in the
+/// browser's localStorage; SSH and Telnet go through a WebSocket relay.
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    use wasm_bindgen::JsCast as _;
+    eframe::WebLogger::init(log::LevelFilter::Info).ok();
+    wasm_bindgen_futures::spawn_local(async {
+        let document = web_sys::window()
+            .and_then(|w| w.document())
+            .expect("no document");
+        let canvas = document
+            .get_element_by_id("app")
+            .and_then(|e| e.dyn_into::<web_sys::HtmlCanvasElement>().ok())
+            .expect("no <canvas id=\"app\">");
+        let result = eframe::WebRunner::new()
+            .start(
+                canvas,
+                eframe::WebOptions::default(),
+                Box::new(|cc| {
+                    let store = config::Store::load_default()
+                        .map_err(|e| format!("cannot load settings: {e:#}"))?;
+                    Ok(Box::new(app::App::new(cc, store)))
+                }),
+            )
+            .await;
+        if let Err(e) = result {
+            web::show_fatal(&format!("Connection Manager could not start: {e:?}"));
+        }
+    });
 }

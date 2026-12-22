@@ -1,0 +1,19 @@
+[package]
+name = "connection-manager-relay"
+version = "0.4.0"
+edition = "2024"
+rust-version = "1.95"
+description = "WebSocket-to-TCP relay for the browser version of Connection Manager"
+license = "MIT"
+repository = "https://github.com/EvilBob01/connection-manager"
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "query", "tokio", "ws"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "time", "io-util"] }
+tower-http = { version = "0.7", features = ["fs"] }
+serde = { version = "1", features = ["derive"] }
+futures = "0.3"
+
+[dev-dependencies]
+russh = { version = "0.66", default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "key-ecdsa", "key-rsa", "hash-sha1"] }
+rand = { version = "0.10", features = ["thread_rng"] }

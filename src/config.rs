@@ -5,8 +5,13 @@
 //! only keeps passwords out of plain sight; anyone who can read both files
 //! can recover them. Prefer SSH keys.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs;
 use std::path::{Path, PathBuf};
+
+// In the browser the same "files" live in localStorage.
+#[cfg(target_arch = "wasm32")]
+use crate::webfs as fs;
 
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
@@ -365,6 +370,11 @@ pub struct Settings {
     pub vnc_command: String,
     /// Optional monospace font file for terminals (e.g. Consolas, JetBrains Mono).
     pub font_path: String,
+    /// Browser version: the WebSocket relay SSH and Telnet connect through.
+    /// Empty means `/relay` on the server the page came from.
+    pub relay_url: String,
+    /// Browser version: sent to the relay if it was started with --token.
+    pub relay_token: String,
     /// Where session logs go; empty means `logs` in the config folder.
     pub log_dir: String,
     /// Input method (IME) for typing e.g. Chinese or Japanese into terminals.
@@ -439,6 +449,8 @@ impl Default for Settings {
                 "vncviewer {host}::{port}".into()
             },
             font_path: String::new(),
+            relay_url: String::new(),
+            relay_token: String::new(),
             log_dir: String::new(),
             ime: ImeMode::Auto,
             restore_tabs: false,
@@ -607,6 +619,9 @@ fn derive_key(password: &str, salt: &[u8; 16]) -> Result<[u8; 32]> {
 }
 
 pub fn config_dir() -> PathBuf {
+    if cfg!(target_arch = "wasm32") {
+        return PathBuf::from("connection-manager");
+    }
     dirs::config_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join("connection-manager")
@@ -615,6 +630,7 @@ pub fn config_dir() -> PathBuf {
 /// The settings file inside the config folder.
 const CONFIG_FILE: &str = "config.toml";
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Carry over the configuration of gcm-rs, as this app was called up to
 /// 0.1.0: its folder becomes ours, and its `gcm.toml` our `config.toml`.
 fn migrate_from_gcm_rs(dir: &Path) {
@@ -639,6 +655,7 @@ fn migrate_from_gcm_rs(dir: &Path) {
 impl Store {
     pub fn load_default() -> Result<Self> {
         let dir = config_dir();
+        #[cfg(not(target_arch = "wasm32"))]
         migrate_from_gcm_rs(&dir);
         Self::load(&dir)
     }
@@ -658,7 +675,7 @@ impl Store {
             }
         };
         let path = dir.join(CONFIG_FILE);
-        let file: FileFormat = if path.exists() {
+        let file: FileFormat = if fs::metadata(&path).is_ok() {
             let text =
                 fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
             toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?
@@ -855,8 +872,19 @@ impl Store {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
+    fs::write(path, bytes).with_context(|| format!("saving {}", path.display()))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn create_private_dir(_dir: &Path) -> Result<()> {
+    Ok(())
+}
+
 /// Write `bytes` to a new file only the owner can read (mode 0600 from the
 /// start, so there is no moment when others could open it), synced to disk.
+#[cfg(not(target_arch = "wasm32"))]
 fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
     let _ = fs::remove_file(path);
@@ -876,6 +904,7 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 /// Create the config folder private to the owner (0700 on Unix).
+#[cfg(not(target_arch = "wasm32"))]
 fn create_private_dir(dir: &Path) -> Result<()> {
     let mut b = fs::DirBuilder::new();
     b.recursive(true);

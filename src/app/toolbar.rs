@@ -13,12 +13,14 @@ impl App {
                         save: true,
                     });
                 }
-                if ui.button("Local shell").clicked() {
+                if !WEB && ui.button("Local shell").clicked() {
                     self.actions
                         .push(Action::Open(Session::new(Protocol::Local)));
                 }
                 ui.separator();
-                ui.menu_button("Import sessions", |ui| self.import_menu(ui));
+                if !WEB {
+                    ui.menu_button("Import sessions", |ui| self.import_menu(ui));
+                }
                 let label = if self.store.has_master_password() {
                     "Master password…"
                 } else {
@@ -39,7 +41,7 @@ impl App {
                     });
                     ui.close();
                 }
-                if ui.button("Open log folder").clicked() {
+                if !WEB && ui.button("Open log folder").clicked() {
                     let dir = self.store.settings.log_dir();
                     if let Err(e) = std::fs::create_dir_all(&dir)
                         .map_err(anyhow::Error::from)
@@ -49,8 +51,10 @@ impl App {
                     }
                     ui.close();
                 }
-                ui.separator();
-                if ui.button("Quit").clicked() {
+                if !WEB {
+                    ui.separator();
+                }
+                if !WEB && ui.button("Quit").clicked() {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
@@ -87,16 +91,18 @@ impl App {
                     save: true,
                 });
             }
-            if icons::tool(ui, icons::SHELL, "Shell", false)
-                .on_hover_text("Open a local terminal")
-                .clicked()
+            if !WEB
+                && icons::tool(ui, icons::SHELL, "Shell", false)
+                    .on_hover_text("Open a local terminal")
+                    .clicked()
             {
                 self.actions
                     .push(Action::Open(Session::new(Protocol::Local)));
             }
-            if icons::tool(ui, icons::SERIAL, "Serial", false)
-                .on_hover_text("Open a serial port")
-                .clicked()
+            if !WEB
+                && icons::tool(ui, icons::SERIAL, "Serial", false)
+                    .on_hover_text("Open a serial port")
+                    .clicked()
             {
                 self.modal = Some(Modal::Edit {
                     session: Session::new(Protocol::Serial),
@@ -105,17 +111,19 @@ impl App {
                 });
             }
             let sftp_open = self.show_sidebar && self.sidebar_tab == SidebarTab::Sftp;
-            if icons::tool(ui, icons::SFTP, "SFTP", sftp_open)
-                .on_hover_text("Browse files of the current SSH tab")
-                .clicked()
+            if !WEB
+                && icons::tool(ui, icons::SFTP, "SFTP", sftp_open)
+                    .on_hover_text("Browse files of the current SSH tab")
+                    .clicked()
             {
                 self.show_sidebar = true;
                 self.sidebar_tab = SidebarTab::Sftp;
             }
             let tunnels_open = self.show_sidebar && self.sidebar_tab == SidebarTab::Tunnels;
-            if icons::tool(ui, icons::TUNNELS, "Tunnels", tunnels_open)
-                .on_hover_text("SSH tunnel manager")
-                .clicked()
+            if !WEB
+                && icons::tool(ui, icons::TUNNELS, "Tunnels", tunnels_open)
+                    .on_hover_text("SSH tunnel manager")
+                    .clicked()
             {
                 self.show_sidebar = true;
                 self.sidebar_tab = SidebarTab::Tunnels;
@@ -165,7 +173,11 @@ impl App {
             let resp = ui.add(
                 egui::TextEdit::singleline(&mut self.quick)
                     .id(egui::Id::new("quick_connect"))
-                    .hint_text("user@host:port   mosh://host   telnet://host   rdp://host")
+                    .hint_text(if WEB {
+                        "user@host:port   telnet://host"
+                    } else {
+                        "user@host:port   mosh://host   telnet://host   rdp://host"
+                    })
                     .desired_width(280.0),
             );
             let go = ui.add(icons::button(icons::CONNECT, "Connect")).clicked()
@@ -246,6 +258,10 @@ impl App {
 
     /// Entries for the Import menus.
     pub(super) fn import_menu(&mut self, ui: &mut Ui) {
+        if cfg!(target_arch = "wasm32") {
+            ui.label("Importing files is not available in the browser version yet.");
+            return;
+        }
         if ui.button("GNOME Connection Manager (~/.gcm)").clicked() {
             ui.close();
             self.import_from(ImportSource::Gcm);
@@ -272,6 +288,7 @@ impl App {
     }
 
     pub(super) fn import_from(&mut self, source: ImportSource) {
+        #[cfg(not(target_arch = "wasm32"))]
         let pick = |title: &str, name: &str, ext: &[&str]| {
             rfd::FileDialog::new()
                 .set_title(title)
@@ -279,6 +296,8 @@ impl App {
                 .add_filter("All files", &["*"])
                 .pick_file()
         };
+        #[cfg(target_arch = "wasm32")]
+        let pick = |_: &str, _: &str, _: &[&str]| None::<std::path::PathBuf>;
         let result = match source {
             ImportSource::Gcm => match gcm_import::default_path().filter(|p| p.exists()) {
                 Some(path) => gcm_import::import(&path).map(|sessions| {

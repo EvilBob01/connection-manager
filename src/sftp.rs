@@ -595,9 +595,7 @@ impl Browser {
                     .add(icons::button(icons::UPLOAD, "Upload"))
                     .on_hover_text("Upload files (or drop them here)")
                     .clicked()
-                    && let Some(files) = rfd::FileDialog::new()
-                        .set_title("Upload files")
-                        .pick_files()
+                    && let Some(files) = pick_upload_files()
                 {
                     self.upload(files);
                 }
@@ -866,6 +864,19 @@ pub fn human_size(n: u64) -> String {
         format!("{n} B")
     } else {
         format!("{v:.1} {}", UNITS[u])
+    }
+}
+
+fn pick_upload_files() -> Option<Vec<PathBuf>> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        rfd::FileDialog::new()
+            .set_title("Upload files")
+            .pick_files()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        None
     }
 }
 

@@ -22,10 +22,10 @@ jobs:
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
-      - run: cargo build --release
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - run: cargo build --release --workspace
       - uses: actions/upload-artifact@v4
         with:
           name: connection-manager-${{ runner.os }}
@@ -53,3 +53,24 @@ jobs:
           path: |
             target/x86_64-unknown-linux-gnu/debian/*.deb
             target/x86_64-unknown-linux-gnu/generate-rpm/*.rpm
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - id: bindgen
+        run: echo "version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/version = "\(.*\)"/\1/p;}' Cargo.lock)" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ steps.bindgen.outputs.version }}
+      - run: cargo clippy --target wasm32-unknown-unknown -- -D warnings
+      - run: ./web/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: connection-manager-web
+          path: web/dist

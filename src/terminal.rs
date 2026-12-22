@@ -1,11 +1,12 @@
 //! Terminal tab: alacritty_terminal does the VT emulation, this module feeds
-//! it bytes from a PTY or serial port and draws its grid with egui.
+//! it bytes from a PTY, serial port, Telnet or (in the browser) SSH
+//! connection and draws its grid with egui.
 
 use std::io::{ErrorKind, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use alacritty_terminal::event::{Event as TermEvent, EventListener, WindowSize};
 use alacritty_terminal::grid::{Dimensions, Scroll};
@@ -21,6 +22,7 @@ use eframe::egui::{
     self, Align2, Color32, Event, EventFilter, FontId, ImeEvent, Key, Modifiers, MouseWheelUnit,
     PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
+#[cfg(not(target_arch = "wasm32"))]
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
 use crate::config::{FlowControl, Parity, SerialSettings};
@@ -120,11 +122,13 @@ trait Backend: Send {
     fn kill(&mut self);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct PtyBackend {
     master: Box<dyn portable_pty::MasterPty + Send>,
     child: Box<dyn portable_pty::Child + Send + Sync>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Backend for PtyBackend {
     fn resize(&mut self, cols: u16, rows: u16) {
         let _ = self.master.resize(PtySize {
@@ -284,11 +288,13 @@ impl Backend for TelnetBackend {
 }
 
 /// Serial reads time out so the thread can notice it was asked to stop.
+#[cfg(not(target_arch = "wasm32"))]
 struct SerialReader {
     port: Box<dyn serialport::SerialPort>,
     stop: Arc<AtomicBool>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Read for SerialReader {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         loop {
@@ -300,6 +306,77 @@ impl Read for SerialReader {
                 r => return r,
             }
         }
+    }
+}
+
+/// Takes a session's output and puts it on the screen (and in the log, and
+/// past the autofill), from whichever thread or task reads the connection.
+pub struct Feeder {
+    parser: Processor,
+    term: Arc<Mutex<Term<Listener>>>,
+    writer: Writer,
+    shared: Arc<Shared>,
+    ctx: egui::Context,
+    autofill: AutofillState,
+}
+
+impl Feeder {
+    pub fn feed(&mut self, bytes: &[u8]) {
+        self.parser.advance(&mut *self.term.lock().unwrap(), bytes);
+        if let Some(log) = self.shared.log.lock().unwrap().as_mut() {
+            log.write(bytes);
+        }
+        self.autofill
+            .feed(bytes, &self.writer, &self.shared.autofill_armed);
+        self.ctx.request_repaint();
+    }
+
+    /// Show a line of status text (connecting, errors) in the terminal.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub fn message(&mut self, text: &str) {
+        self.feed(format!("{}\r\n", text.replace('\n', "\r\n")).as_bytes());
+    }
+
+    /// The connection has ended: the tab shows it as stopped.
+    pub fn finish(&self) {
+        self.shared.exited.store(true, Ordering::Relaxed);
+        self.ctx.request_repaint();
+    }
+}
+
+/// What the terminal asks of a connection driven from outside.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub enum Remote {
+    Data(Vec<u8>),
+    Resize(u16, u16),
+    Close,
+}
+
+struct RemoteWriter(futures::channel::mpsc::UnboundedSender<Remote>);
+
+impl Write for RemoteWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0
+            .unbounded_send(Remote::Data(buf.to_vec()))
+            .map_err(|_| std::io::Error::from(ErrorKind::BrokenPipe))?;
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+struct RemoteBackend(futures::channel::mpsc::UnboundedSender<Remote>);
+
+impl Backend for RemoteBackend {
+    fn resize(&mut self, cols: u16, rows: u16) {
+        let _ = self.0.unbounded_send(Remote::Resize(cols, rows));
+    }
+    fn exited(&mut self) -> bool {
+        false
+    }
+    fn kill(&mut self) {
+        let _ = self.0.unbounded_send(Remote::Close);
     }
 }
 
@@ -375,6 +452,7 @@ pub struct Terminal {
 }
 
 impl Terminal {
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn spawn_pty(
         ctx: &egui::Context,
         program: &str,
@@ -431,6 +509,7 @@ impl Terminal {
         ))
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn open_serial(
         ctx: &egui::Context,
         device: &str,
@@ -533,6 +612,59 @@ impl Terminal {
         scrollback: usize,
         size: TermSize,
     ) -> Self {
+        let (term, mut feeder) = Self::new(ctx, writer, backend, autofill, scrollback, size);
+        thread::spawn(move || {
+            let mut buf = vec![0u8; 64 * 1024];
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => feeder.feed(&buf[..n]),
+                    Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                    Err(_) => break,
+                }
+            }
+            feeder.finish();
+        });
+        term
+    }
+
+    /// A terminal whose connection is driven from outside, by the browser
+    /// build's SSH and Telnet tasks: they get typed input and size changes
+    /// from the receiver, and give output to the [`Feeder`].
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub fn remote(
+        ctx: &egui::Context,
+        autofill: Autofill,
+        scrollback: usize,
+    ) -> (
+        Self,
+        Feeder,
+        futures::channel::mpsc::UnboundedReceiver<Remote>,
+    ) {
+        let (tx, rx) = futures::channel::mpsc::unbounded();
+        let size = TermSize {
+            cols: 80,
+            lines: 24,
+        };
+        let (term, feeder) = Self::new(
+            ctx,
+            Box::new(RemoteWriter(tx.clone())),
+            Box::new(RemoteBackend(tx)),
+            autofill,
+            scrollback,
+            size,
+        );
+        (term, feeder, rx)
+    }
+
+    fn new(
+        ctx: &egui::Context,
+        writer: Box<dyn Write + Send>,
+        backend: Box<dyn Backend>,
+        autofill: Autofill,
+        scrollback: usize,
+        size: TermSize,
+    ) -> (Self, Feeder) {
         let writer: Writer = Arc::new(Mutex::new(writer));
         let shared = Arc::new(Shared::default());
         shared.autofill_armed.store(true, Ordering::Relaxed);
@@ -546,37 +678,20 @@ impl Terminal {
             ..Default::default()
         };
         let term = Arc::new(Mutex::new(Term::new(config, &size, listener)));
-
-        let (t, w, sh, c) = (term.clone(), writer.clone(), shared.clone(), ctx.clone());
-        let mut autofill = AutofillState {
-            user: autofill.user,
-            password: autofill.password,
-            host: autofill.host,
-            tail: String::new(),
+        let feeder = Feeder {
+            parser: Processor::new(),
+            term: term.clone(),
+            writer: writer.clone(),
+            shared: shared.clone(),
+            ctx: ctx.clone(),
+            autofill: AutofillState {
+                user: autofill.user,
+                password: autofill.password,
+                host: autofill.host,
+                tail: String::new(),
+            },
         };
-        thread::spawn(move || {
-            let mut parser: Processor = Processor::new();
-            let mut buf = vec![0u8; 64 * 1024];
-            loop {
-                match reader.read(&mut buf) {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        parser.advance(&mut *t.lock().unwrap(), &buf[..n]);
-                        if let Some(log) = sh.log.lock().unwrap().as_mut() {
-                            log.write(&buf[..n]);
-                        }
-                        autofill.feed(&buf[..n], &w, &sh.autofill_armed);
-                        c.request_repaint();
-                    }
-                    Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-                    Err(_) => break,
-                }
-            }
-            sh.exited.store(true, Ordering::Relaxed);
-            c.request_repaint();
-        });
-
-        Self {
+        let terminal = Self {
             term,
             writer,
             shared,
@@ -588,7 +703,8 @@ impl Terminal {
             focus_pending: true,
             preedit: String::new(),
             recorded: Vec::new(),
-        }
+        };
+        (terminal, feeder)
     }
 
     pub fn title(&self) -> Option<String> {
@@ -1341,6 +1457,14 @@ impl Drop for Terminal {
     }
 }
 
+/// Browsers only hand the clipboard over in a paste event, which egui
+/// delivers as `Event::Paste`.
+#[cfg(target_arch = "wasm32")]
+fn read_clipboard() -> Option<String> {
+    None
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn read_clipboard() -> Option<String> {
     arboard::Clipboard::new()
         .ok()?

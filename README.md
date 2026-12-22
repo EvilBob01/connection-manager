@@ -187,9 +187,9 @@ The packages are built against glibc 2.28, so they install on Debian 10+, Ubuntu
 RHEL/Rocky/Alma 8+, Fedora and openSUSE Leap 15+ (x86_64).
 
 ```sh
-sudo apt install ./connection-manager_0.3.0-1_amd64.deb     # Debian, Ubuntu
-sudo dnf install ./connection-manager-0.3.0-1.x86_64.rpm    # Fedora, RHEL
-sudo zypper install ./connection-manager-0.3.0-1.x86_64.rpm # openSUSE
+sudo apt install ./connection-manager_0.4.0-1_amd64.deb     # Debian, Ubuntu
+sudo dnf install ./connection-manager-0.4.0-1.x86_64.rpm    # Fedora, RHEL
+sudo zypper install ./connection-manager-0.4.0-1.x86_64.rpm # openSUSE
 ```
 
 `apt`/`dnf` also pull in what Connection Manager loads at run time (xkbcommon, OpenGL/EGL) and the recommended
@@ -281,6 +281,30 @@ same machine (`ps`), so on shared machines leave `/p:{password}` out and type it
 - MobaXterm Telnet, serial and local-shell sessions on import (their export format isn't documented;
   a sample exported line would make them possible).
 
+## Browser version
+
+Connection Manager also runs in a web browser, with **SSH and Telnet**. A web page cannot open TCP
+connections, so a small relay passes the bytes on. SSH runs in the page itself: the relay only sees the
+encrypted stream. Unpack `connection-manager-web-*` from the releases page and run, in that folder:
+
+```
+connection-manager-relay --web web --allow "*.example.net" --allow 192.168.1.10
+```
+
+Then open <http://127.0.0.1:8022/>. The relay only connects to hosts you name with `--allow` (ports 22 and
+23 unless you give one, as in `host:2222`); see `--help` for the rest. To use it from other computers, put
+it behind an HTTPS reverse proxy and set a `--token` (entered in Settings > Relay token). Whoever serves
+the page can change it, so only use a copy you trust.
+
+- Sessions and settings are kept in that browser's storage, separate from the desktop app's. Saved
+  passwords are encrypted, but the key is stored beside them unless you set a master password.
+- A server's host key is remembered on the first connection; if it changes later, the connection stops.
+- Not available: key and agent logins, jump hosts and extra ssh options, SFTP, tunnels, X11, session logs,
+  file import, and the other session types.
+
+To build it, run `web/build.sh`. `cargo run -p connection-manager-relay --example test_sshd` starts a
+local-only test server to try it against.
+
 ## Code layout
 
 | File | Purpose |
@@ -305,6 +329,11 @@ same machine (`ps`), so on shared machines leave `/p:{password}` out and type it
 | `src/mobaxterm.rs` | Reader for MobaXterm `.mxtsessions` exports |
 | `src/putty.rs` | Reader for PuTTY sessions (registry export, `.reg` files, `~/.putty/sessions`) |
 | `src/fonts.rs` | System fallback fonts |
+| `src/web/` | Browser version: SSH (russh) and Telnet over the WebSocket relay |
+| `src/webfs.rs` | Browser version: settings kept in localStorage |
+| `relay/` | `connection-manager-relay`, the WebSocket-to-TCP relay |
+| `web/` | The web page and its build script |
+| `vendor/alacritty_terminal/` | alacritty_terminal, patched to build for the browser |
 | `build.rs` | Embeds the icon and version details in the Windows `.exe` |
 | `tools/make_icons.py` | Regenerates `assets/icons/` from [Lucide](https://lucide.dev) (`npm pack lucide-static`) |
 
