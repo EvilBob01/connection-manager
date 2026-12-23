@@ -72,11 +72,15 @@ impl TabViewer for Viewer<'_> {
         let exited = tab.term.is_exited();
         if exited {
             let resp = ui.horizontal(|ui| {
+                // Phones have no room (or need) for the key names.
+                let (reconnect, close) = if MOBILE {
+                    ("Reconnect", "Close")
+                } else {
+                    ("Reconnect (R)", "Close tab (Enter)")
+                };
                 ui.label(RichText::new("Session stopped.").color(Color32::from_rgb(220, 120, 0)));
-                let r = ui
-                    .add(icons::button(icons::RECONNECT, "Reconnect (R)"))
-                    .clicked();
-                let c = ui.button("Close tab (Enter)").clicked();
+                let r = ui.add(icons::button(icons::RECONNECT, reconnect)).clicked();
+                let c = ui.button(close).clicked();
                 (r, c)
             });
             let (reconnect, close) = resp.inner;
