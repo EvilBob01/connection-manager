@@ -1,0 +1,110 @@
+# Handoff
+
+For whoever (person or Claude session) works on this project next. Written 2026-12-23 at version 0.5.0.
+Features, usage and the table of source files are in [README.md](README.md); this file has what is not there.
+Check the state below against GitHub before relying on it, and update or delete this file when it goes stale.
+
+## State
+
+| Part | State |
+|---|---|
+| Linux and Windows desktop app | Released in 0.5.0 |
+| Browser version and its relay | Released in 0.5.0 (SSH with passwords and keys, Telnet) |
+| Android version | Works, **not merged or released**: branch `android`, draft [PR 1](https://github.com/EvilBob01/connection-manager/pull/1) into `main` |
+
+Work on Android happens on the `android` branch until that PR is merged.
+
+### Checked on a real phone (Android 13, arm64)
+
+Password login, a saved session with its saved password, scrolling, word selection, copy and paste, the
+hold menu, rotation, leaving the app and coming back, Back, sessions surviving a restart, and that the
+key file picker opens. All against the local test server described below.
+
+### Not tested
+
+- Android: key logins, choosing a key file to the end, Telnet, a master password, long periods in the
+  background, tablets, other keyboards than Gboard, a real SSH server.
+- Browser: a real SSH server, browsers other than Chromium, the relay on Windows.
+- Desktop: the `.rpm`, X11 forwarding on Windows.
+
+## Next
+
+1. Owner's decision: merge PR 1.
+2. Owner's decision: a signing key for Android. Without the two repository secrets named in the README,
+   releases have no `.apk`. Whoever creates the key must keep a backup: if it is lost, installed apps can
+   never be updated. The CI test build has a throwaway key, so it must be uninstalled (losing its
+   sessions) before the first properly signed version is installed.
+3. Release, by raising the version (see below).
+
+Ideas, none of them promised: SFTP, tunnels, jump hosts and session import in the browser and Android
+versions; MobaXterm Telnet/serial/shell import, which needs a sample line from a real export.
+
+## Decisions already made
+
+- Pure Rust and egui. No web view, so no Three.js; icons are coloured Lucide SVGs.
+- The desktop runs the system's `ssh`, `sftp` and so on. Only the browser and Android versions have SSH
+  built in (russh, in `src/remote/`), as those have no `ssh` to run.
+- MIT licence. No code or artwork from GNOME Connection Manager (GPL): do not copy any in.
+- Saved data stays readable. `gcm-rs` strings inside the master-password key file, and the migration from
+  the old `gcm-rs` config folder, are deliberate.
+- The Android build uses a plain shell script, not Gradle.
+
+## Rules
+
+- **Raising `version` in `Cargo.toml` on `main` publishes a public release.** Do it only when the owner asks
+  for a release. Nobody needs to push tags; the workflow creates them.
+- Never commit a keystore, password or private key. The repository is public.
+- Work on a branch with a pull request; the owner decides on merging.
+- Commands for the owner go one per line: Windows PowerShell 5 has no `&&`.
+
+## Checks before pushing
+
+These are independent; CI (`.github/workflows/ci.yml`) runs all of them.
+
+```
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo clippy --all-targets --features mobile -- -D warnings
+cargo test --features mobile
+cargo clippy --target wasm32-unknown-unknown -- -D warnings
+```
+
+Separate `--target-dir`s let the normal and `mobile` builds run at the same time without rebuilding each
+other. Linting for Android itself also needs the NDK's clang (minimum API level 26):
+
+```
+CC_aarch64_linux_android=$NDK_BIN/aarch64-linux-android26-clang AR_aarch64_linux_android=$NDK_BIN/llvm-ar \
+  cargo clippy --lib --target aarch64-linux-android -- -D warnings
+```
+
+## Trying it out
+
+- **Test server:** `cargo run -p connection-manager-relay --example test_sshd` listens on 127.0.0.1:2222,
+  password `test`. Pass an `authorized_keys` file to accept keys, and `--keys-only` to refuse passwords.
+  It makes a new host key on every start, so the app rightly refuses it the second time: use another
+  port on the phone's side (next item), or clear the app's data.
+- **Phone over USB:** `adb reverse tcp:2230 tcp:2222`, then connect to `test@127.0.0.1:2230` in the app.
+  Remove it afterwards with `adb reverse --remove tcp:2230`.
+- **Phone build without an SDK:** every CI run has the artifact `connection-manager-android-test`. Each is
+  signed with a different key, so uninstall the previous one first. It logs under the tag
+  `connection-manager` (`adb logcat -s connection-manager`).
+- **Phone layout on a desktop:** `cargo run --features mobile`. Make the window 351x780; shrinking it to
+  about 351x440 imitates the keyboard opening, which is how the focus bug below was reproduced.
+- The Android emulator is unusably slow on machines without KVM.
+
+## Pitfalls
+
+- `build.rs` sets two cfgs: `lite` (browser and Android, built-in SSH only) and `mobile` (phone layout).
+  Use them, or `LITE`, `WEB` and `MOBILE` in `src/app/mod.rs`, rather than listing targets.
+- egui ids depend on the layout. Adding or removing a container (a scroll area, say) while a field has
+  focus gives the field a new id and takes its focus, which on a phone closes the keyboard. Put dialog
+  contents in `dialog_body()`.
+- On a phone the terminal must keep the focus, or the keyboard closes. `mobile_screen` asks for it again
+  whenever no dialog is open.
+- egui's root area includes the space under the system bars and keyboard. `mobile_ui` applies
+  `content_rect` by hand; `MainActivity` reports the insets.
+- Android's `NativeActivity` resets the keyboard mode, so `MainActivity.onCreate` sets it again.
+- `vendor/alacritty_terminal` carries local patches for the browser and Android. An update must keep them.
+- `wasm-bindgen-cli` must have exactly the version in `Cargo.lock`; `web/build.sh` checks.
+- Linux packages promise glibc 2.28. CI fails if a dependency raises that.
