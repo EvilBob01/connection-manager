@@ -29,15 +29,24 @@ static PICKED: Mutex<Option<Picked>> = Mutex::new(None);
 
 #[unsafe(no_mangle)]
 fn android_main(app: AndroidApp) {
+    // Debug messages in test builds, and only this app's own.
+    let debug = cfg!(debug_assertions) || option_env!("CM_DEBUG").is_some();
     android_logger::init_once(
         android_logger::Config::default()
             .with_tag("connection-manager")
-            .with_max_level(
-                if cfg!(debug_assertions) || option_env!("CM_DEBUG").is_some() {
-                    log::LevelFilter::Debug
-                } else {
-                    log::LevelFilter::Info
-                },
+            .with_max_level(log::LevelFilter::Debug)
+            .with_filter(
+                android_logger::FilterBuilder::new()
+                    .filter_level(log::LevelFilter::Info)
+                    .filter_module(
+                        "connection_manager",
+                        if debug {
+                            log::LevelFilter::Debug
+                        } else {
+                            log::LevelFilter::Info
+                        },
+                    )
+                    .build(),
             ),
     );
     std::panic::set_hook(Box::new(|info| log::error!("{info}")));
