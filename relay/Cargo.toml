@@ -1,6 +1,6 @@
 [package]
 name = "connection-manager-relay"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.95"
 description = "WebSocket-to-TCP relay for the browser version of Connection Manager"

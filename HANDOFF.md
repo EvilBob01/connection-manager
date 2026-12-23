@@ -1,6 +1,6 @@
 # Handoff
 
-For whoever (person or Claude session) works on this project next. Written 2026-12-23 at version 0.5.0.
+For whoever (person or Claude session) works on this project next. Written 2026-12-23 at version 0.6.0.
 Features, usage and the table of source files are in [README.md](README.md); this file has what is not there.
 Check the state below against GitHub before relying on it, and update or delete this file when it goes stale.
 
@@ -8,9 +8,9 @@ Check the state below against GitHub before relying on it, and update or delete 
 
 | Part | State |
 |---|---|
-| Linux and Windows desktop app | Released in 0.5.0 |
-| Browser version and its relay | Released in 0.5.0 (SSH with passwords and keys, Telnet) |
-| Android version | In `main` since [PR 1](https://github.com/EvilBob01/connection-manager/pull/1), **not released yet** |
+| Linux and Windows desktop app | Released |
+| Browser version and its relay | Released (SSH with passwords and keys, Telnet) |
+| Android version | Released since 0.6.0 (SSH with passwords and keys, Telnet) |
 
 ### Checked on a real phone (Android 13, arm64)
 
@@ -27,11 +27,7 @@ key file picker opens. All against the local test server described below.
 
 ## Next
 
-1. Owner's decision: a signing key for Android. Without the two repository secrets named in the README,
-   releases have no `.apk`. Whoever creates the key must keep a backup: if it is lost, installed apps can
-   never be updated. The CI test build has a throwaway key, so it must be uninstalled (losing its
-   sessions) before the first properly signed version is installed.
-2. Release, by raising the version (see below).
+Nothing is under way. The items under *Not tested* are the most useful to check.
 
 Ideas, none of them promised: SFTP, tunnels, jump hosts and session import in the browser and Android
 versions; MobaXterm Telnet/serial/shell import, which needs a sample line from a real export.
@@ -50,6 +46,8 @@ versions; MobaXterm Telnet/serial/shell import, which needs a sample line from a
 
 - **Raising `version` in `Cargo.toml` on `main` publishes a public release.** Do it only when the owner asks
   for a release. Nobody needs to push tags; the workflow creates them.
+- The Android signing key is in the repository secrets named in the README, and the owner has the original.
+  Never replace it: installed apps can only be updated with the same key.
 - Never commit a keystore, password or private key. The repository is public.
 - Work on a branch with a pull request; the owner decides on merging.
 - Commands for the owner go one per line: Windows PowerShell 5 has no `&&`.
