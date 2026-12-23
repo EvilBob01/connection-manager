@@ -40,8 +40,13 @@ impl App {
     fn mobile_screen(&mut self, ui: &mut Ui) {
         let tabs = self.dock.iter_all_tabs().count();
         let sessions = self.show_sidebar || tabs == 0;
-        egui::Panel::top("mobile_bar").show(ui, |ui| self.mobile_bar(ui, tabs, sessions));
-        if self.multiexec && !sessions {
+        // On its side with the keyboard up, a phone has room for a few lines of
+        // terminal and nothing else.
+        let cramped = !sessions && ui.max_rect().height() < 200.0;
+        if !cramped {
+            egui::Panel::top("mobile_bar").show(ui, |ui| self.mobile_bar(ui, tabs, sessions));
+        }
+        if self.multiexec && !sessions && !cramped {
             egui::Panel::top("multiexec").show(ui, |ui| {
                 egui::ScrollArea::horizontal().show(ui, |ui| self.multiexec_bar(ui));
             });
@@ -64,16 +69,17 @@ impl App {
                 self.sessions_ui(ui);
             });
         } else {
-            let row = egui::Panel::bottom("keys").show(ui, |ui| self.key_row(ui));
-            // Keep typing in the terminal: a tapped button would take the
-            // focus, and with it the on-screen keyboard.
-            let touched = ui.input(|i| {
-                (i.pointer.any_down() || i.pointer.any_released())
-                    && i.pointer
-                        .interact_pos()
-                        .is_some_and(|p| row.response.rect.contains(p))
-            });
-            if touched && let Some(tab) = self.current_tab() {
+            if !cramped {
+                egui::Panel::bottom("keys").show(ui, |ui| self.key_row(ui));
+            }
+            // Typing always goes to the terminal here. The buttons and menus
+            // would otherwise keep the focus, and close the keyboard.
+            if self.modal.is_none()
+                && self.keys_window.is_none()
+                && let Some(tab) = self.current_tab()
+                && !tab.term.has_focus()
+                && !tab.term.has_exited()
+            {
                 tab.term.request_focus();
             }
             let held = |app: &mut Self| app.current_tab().map(|t| t.term.held());

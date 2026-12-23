@@ -18,6 +18,13 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
     } else {
         egui::Theme::Light
     });
+    if super::MOBILE {
+        // Fingers are less steady than a mouse.
+        ctx.options_mut(|o| {
+            o.input_options.max_click_dist = 12.0;
+            o.input_options.max_double_click_delay = 0.4;
+        });
+    }
     ctx.all_styles_mut(|s| {
         s.spacing.button_padding = egui::vec2(8.0, 4.0);
         s.spacing.item_spacing = egui::vec2(6.0, 5.0);

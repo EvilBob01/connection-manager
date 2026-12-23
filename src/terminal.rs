@@ -445,6 +445,8 @@ pub struct Terminal {
     scheduled: Vec<(Instant, String)>,
     mouse_buttons: u8,
     focus_pending: bool,
+    /// Whether it had keyboard focus on the last frame.
+    focused: bool,
     /// Text being composed in the input method, shown at the cursor.
     preedit: String,
     /// User input since the app last called `take_input`.
@@ -705,6 +707,7 @@ impl Terminal {
             scheduled: Vec::new(),
             mouse_buttons: 0,
             focus_pending: true,
+            focused: false,
             preedit: String::new(),
             recorded: Vec::new(),
             held: Modifiers::NONE,
@@ -725,6 +728,11 @@ impl Terminal {
     /// Type text as if the user had (snippets): recorded for MultiExec.
     pub fn send_text(&mut self, text: &str) {
         self.input(Input::Bytes(text.as_bytes().to_vec()));
+    }
+
+    #[cfg_attr(not(mobile), allow(dead_code))]
+    pub fn has_focus(&self) -> bool {
+        self.focused
     }
 
     #[cfg_attr(not(mobile), allow(dead_code))]
@@ -930,6 +938,7 @@ impl Terminal {
             response.request_focus();
         }
         let focused = response.has_focus();
+        self.focused = focused;
         if focused {
             ui.memory_mut(|m| {
                 m.set_focus_lock_filter(

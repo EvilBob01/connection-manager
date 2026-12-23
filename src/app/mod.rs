@@ -139,6 +139,8 @@ pub struct App {
     keys_window: Option<keys::KeysWindow>,
     #[cfg(target_os = "android")]
     keyboard_shown: bool,
+    #[cfg(target_os = "android")]
+    keyboard_hide_at: Option<f64>,
 }
 
 #[derive(Clone, Copy)]
@@ -179,6 +181,8 @@ impl App {
             keys_window: None,
             #[cfg(target_os = "android")]
             keyboard_shown: false,
+            #[cfg(target_os = "android")]
+            keyboard_hide_at: None,
         };
         // With a master password, tunnels wait for the unlock dialog so
         // they start with their saved passwords.
@@ -698,10 +702,24 @@ impl App {
                 i.pointer.any_click() && i.pointer.interact_pos().is_some_and(|p| r.contains(p))
             })
         });
-        let wanted = field.is_some();
-        if wanted != self.keyboard_shown || tapped {
-            self.keyboard_shown = wanted;
-            crate::android::show_keyboard(wanted);
+        // Hide it only if nothing asks for it a moment later, as focus passes
+        // through nothing on its way from one field to the next.
+        let now = ctx.input(|i| i.time);
+        if field.is_some() {
+            self.keyboard_hide_at = None;
+            if !self.keyboard_shown || tapped {
+                self.keyboard_shown = true;
+                crate::android::show_keyboard(true);
+            }
+        } else if self.keyboard_shown {
+            const DELAY: f64 = 0.25;
+            let at = *self.keyboard_hide_at.get_or_insert(now + DELAY);
+            if now >= at {
+                self.keyboard_shown = false;
+                crate::android::show_keyboard(false);
+            } else {
+                ctx.request_repaint_after_secs((at - now) as f32);
+            }
         }
     }
 
