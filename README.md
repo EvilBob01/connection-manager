@@ -187,9 +187,9 @@ The packages are built against glibc 2.28, so they install on Debian 10+, Ubuntu
 RHEL/Rocky/Alma 8+, Fedora and openSUSE Leap 15+ (x86_64).
 
 ```sh
-sudo apt install ./connection-manager_0.4.0-1_amd64.deb     # Debian, Ubuntu
-sudo dnf install ./connection-manager-0.4.0-1.x86_64.rpm    # Fedora, RHEL
-sudo zypper install ./connection-manager-0.4.0-1.x86_64.rpm # openSUSE
+sudo apt install ./connection-manager_0.5.0-1_amd64.deb     # Debian, Ubuntu
+sudo dnf install ./connection-manager-0.5.0-1.x86_64.rpm    # Fedora, RHEL
+sudo zypper install ./connection-manager-0.5.0-1.x86_64.rpm # openSUSE
 ```
 
 `apt`/`dnf` also pull in what Connection Manager loads at run time (xkbcommon, OpenGL/EGL) and the recommended
