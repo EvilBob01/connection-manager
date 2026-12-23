@@ -199,8 +199,9 @@ Where to get them:
 
 - **From CI**: every push builds both packages. They're in the *connection-manager-packages* artifact of the workflow
   run.
-- **Releases**: pushing a tag `v<version>` that matches `Cargo.toml` publishes a GitHub release
-  with the `.deb`, the `.rpm` and a Windows `.zip`.
+- **Releases**: to release, change `version` in `Cargo.toml` and push to `main`. Once CI passes, a version
+  that has no tag yet is built, tagged `v<version>` and published as a GitHub release with the packages,
+  the Windows `.zip` and the browser version attached. Other commits release nothing.
 - **Build them yourself**:
 
   ```sh

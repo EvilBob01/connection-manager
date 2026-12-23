@@ -74,3 +74,12 @@ jobs:
         with:
           name: connection-manager-web
           path: web/dist
+
+  # Publishes only when Cargo.toml has a version that is not tagged yet.
+  release:
+    needs: [build, web]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    concurrency: release
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml

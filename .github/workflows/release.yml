@@ -1,16 +1,40 @@
 name: connection-manager release
 
-# Push a tag such as v0.1.0 to publish a GitHub release with the
-# .deb, .rpm, Windows .exe and the browser version (web app + relay) attached.
+# Called by ci.yml once a commit on main has passed. If the version in
+# Cargo.toml has no tag yet, this builds it, then creates the tag and a GitHub
+# release with the .deb, .rpm, Windows .exe and the browser version (web app +
+# relay) attached. To release, change the version in Cargo.toml.
 on:
-  push:
-    tags: ["v*"]
+  workflow_call:
 
 permissions:
   contents: write
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        run: |
+          v=$(cargo metadata --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "connection-manager") | .version')
+          tag=$(git ls-remote --tags origin "refs/tags/v$v")
+          if [ -n "$tag" ]; then
+            echo "v$v is already released"
+            release=false
+          else
+            echo "releasing v$v"
+            release=true
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+
   web:
+    needs: check
+    if: needs.check.outputs.release == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -30,7 +54,9 @@ jobs:
           path: web/dist
 
   linux:
-    needs: web
+    needs: [check, web]
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -38,10 +64,6 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-deb,cargo-generate-rpm,cargo-zigbuild
-      - name: Check the tag matches Cargo.toml
-        run: |
-          want="v$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "connection-manager") | .version')"
-          test "$GITHUB_REF_NAME" = "$want" || { echo "tag $GITHUB_REF_NAME != $want"; exit 1; }
       - name: Build .deb and .rpm (against glibc 2.28)
         run: |
           pip install ziglang
@@ -59,7 +81,7 @@ jobs:
       - name: Bundle the browser version
         run: |
           cp target/x86_64-unknown-linux-gnu/release/connection-manager-relay README.md LICENSE bundle/
-          tar -C bundle -czf "connection-manager-web-${GITHUB_REF_NAME#v}-linux-x86_64.tar.gz" .
+          tar -C bundle -czf "connection-manager-web-${VERSION}-linux-x86_64.tar.gz" .
       - uses: actions/upload-artifact@v4
         with:
           name: linux
@@ -69,7 +91,9 @@ jobs:
             target/x86_64-unknown-linux-gnu/generate-rpm/*.rpm
 
   windows:
-    needs: web
+    needs: [check, web]
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -82,7 +106,7 @@ jobs:
       - name: Zip
         shell: pwsh
         run: |
-          $v = $env:GITHUB_REF_NAME -replace '^v', ''
+          $v = $env:VERSION
           Compress-Archive -Path target/release/connection-manager.exe, README.md, LICENSE -DestinationPath "connection-manager-$v-windows-x86_64.zip"
           Copy-Item target/release/connection-manager-relay.exe, README.md, LICENSE bundle/
           Compress-Archive -Path bundle/* -DestinationPath "connection-manager-web-$v-windows-x86_64.zip"
@@ -92,7 +116,7 @@ jobs:
           path: connection-manager-*-windows-x86_64.zip
 
   publish:
-    needs: [linux, windows]
+    needs: [check, linux, windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -102,6 +126,8 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ needs.check.outputs.version }}
+          target_commitish: ${{ github.sha }}
           files: |
             dist/**/*.deb
             dist/**/*.rpm
