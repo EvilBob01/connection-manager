@@ -16,6 +16,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -55,6 +56,10 @@ public class MainActivity extends NativeActivity {
         // NativeActivity hands all input to native code, bypassing the
         // keyboard's text input. Take it back; it is passed on from here.
         getWindow().takeInputQueue(null);
+        // NativeActivity also drops the manifest's setting for the keyboard,
+        // which would then open with the app.
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN
+                | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
 
         keys = new KeyView(this);
