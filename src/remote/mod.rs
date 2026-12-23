@@ -1,12 +1,20 @@
-//! The browser build's connections. A web page cannot open TCP connections,
-//! so SSH and Telnet go through a small WebSocket relay (the
-//! `connection-manager-relay` program), which only passes bytes along. SSH is
-//! done here in the page by russh, so the relay never sees what is typed or
-//! shown: it carries the encrypted stream. Telnet is not encrypted anyway.
+//! The built-in SSH and Telnet connections of the browser and Android builds,
+//! which have no ssh program to run. SSH is done by russh.
+//!
+//! What differs between the two is in `sys`: a web page cannot open TCP
+//! connections, so there everything goes through a small WebSocket relay
+//! (the `connection-manager-relay` program), which only passes bytes along
+//! and never sees what is typed or shown in an SSH session. Android connects
+//! directly.
 
 pub mod keys;
 mod ssh;
-mod ws;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "native.rs"]
+mod sys;
+#[cfg(target_arch = "wasm32")]
+#[path = "web.rs"]
+mod sys;
 
 use anyhow::{Result, anyhow};
 use eframe::egui;
@@ -17,26 +25,19 @@ use crate::config::{Protocol, Session, Settings, Store};
 use crate::launch::Autofill;
 use crate::terminal::{Feeder, Remote, Terminal};
 
-pub use ssh::forget_host_keys;
+#[cfg(target_arch = "wasm32")]
+pub use sys::show_fatal;
+pub use sys::{forget_host_keys, pick_file};
 
-/// Put an error on the page when the app itself cannot start.
-pub fn show_fatal(message: &str) {
-    if let Some(body) = web_sys::window()
-        .and_then(|w| w.document())
-        .and_then(|d| d.body())
-    {
-        body.set_text_content(Some(message));
-    }
-}
-
-/// Start a terminal session; its connection runs as a task on the page.
+/// Start a terminal session; its connection runs as a background task.
 pub fn open(ctx: &egui::Context, session: &Session, store: &Store) -> Result<Terminal> {
     let settings = &store.settings;
     crate::launch::check_target(session)?;
     if session.host.trim().is_empty() {
         return Err(anyhow!("no host given"));
     }
-    let url = relay_url(settings, &session.host, session.port);
+    let port = session.effective_port();
+    let address = sys::Address::new(settings, session.host.trim(), port);
     match session.protocol {
         Protocol::Ssh => {
             let (term, feeder, input) =
@@ -46,7 +47,7 @@ pub fn open(ctx: &egui::Context, session: &Session, store: &Store) -> Result<Ter
                 locked: store.is_locked(),
             };
             let session = session.clone();
-            wasm_bindgen_futures::spawn_local(ssh::run(session, keys, url, feeder, input));
+            sys::spawn(ssh::run(session, keys, address, feeder, input));
             Ok(term)
         }
         Protocol::Telnet => {
@@ -56,37 +57,15 @@ pub fn open(ctx: &egui::Context, session: &Session, store: &Store) -> Result<Ter
                 host: None,
             };
             let (term, feeder, input) = Terminal::remote(ctx, autofill, settings.scrollback);
-            let target = format!("{}:{}", session.host, session.port);
-            wasm_bindgen_futures::spawn_local(telnet(target, url, feeder, input));
+            let target = format!("{}:{port}", session.host.trim());
+            sys::spawn(telnet(target, address, feeder, input));
             Ok(term)
         }
         p => Err(anyhow!(
-            "{} sessions are not available in the browser version",
+            "{} sessions are not available in this version",
             p.label()
         )),
     }
-}
-
-/// The relay address for one connection: `wss://relay/…?host=…&port=…`.
-fn relay_url(settings: &Settings, host: &str, port: u16) -> String {
-    let base = if settings.relay_url.trim().is_empty() {
-        let loc = web_sys::window().map(|w| w.location());
-        let scheme = match loc.as_ref().and_then(|l| l.protocol().ok()).as_deref() {
-            Some("https:") => "wss",
-            _ => "ws",
-        };
-        let origin = loc.and_then(|l| l.host().ok()).unwrap_or_default();
-        format!("{scheme}://{origin}/relay")
-    } else {
-        settings.relay_url.trim().to_string()
-    };
-    let enc = |s: &str| String::from(js_sys::encode_uri_component(s));
-    let sep = if base.contains('?') { '&' } else { '?' };
-    let mut url = format!("{base}{sep}host={}&port={port}", enc(host.trim()));
-    if !settings.relay_token.is_empty() {
-        url.push_str(&format!("&token={}", enc(&settings.relay_token)));
-    }
-    url
 }
 
 /// Read a line typed into the terminal, for prompts shown before the session
@@ -143,15 +122,13 @@ const RESET: &str = "\x1b[0m";
 /// The built-in Telnet protocol (crate::telnet) over the relay.
 async fn telnet(
     target: String,
-    url: String,
+    address: sys::Address,
     mut feeder: Feeder,
     mut input: UnboundedReceiver<Remote>,
 ) {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-    feeder.message(&format!(
-        "{DIM}Connecting to {target} through the relay…{RESET}"
-    ));
-    let stream = match ws::connect(&url).await {
+    feeder.message(&format!("{DIM}Connecting to {target}{}…{RESET}", sys::VIA));
+    let stream = match sys::connect(&address).await {
         Ok(s) => s,
         Err(e) => {
             feeder.message(&format!("{RED}Cannot connect to {target}: {e}{RESET}"));

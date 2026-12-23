@@ -868,13 +868,13 @@ pub fn human_size(n: u64) -> String {
 }
 
 fn pick_upload_files() -> Option<Vec<PathBuf>> {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(lite))]
     {
         rfd::FileDialog::new()
             .set_title("Upload files")
             .pick_files()
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(lite)]
     {
         None
     }

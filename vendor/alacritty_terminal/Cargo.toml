@@ -49,7 +49,7 @@ version = "0.22.0"
 [dependencies.bitflags]
 version = "2.4.1"
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies.home]
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies.home]
 version = "0.5.5"
 
 [dependencies.libc]
@@ -61,7 +61,7 @@ version = "0.4"
 [dependencies.parking_lot]
 version = "0.12.0"
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies.polling]
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies.polling]
 version = "3.8.0"
 
 [dependencies.regex-automata]

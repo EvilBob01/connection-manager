@@ -310,11 +310,41 @@ the page can change it, so only use a copy you trust.
 To build it, run `web/build.sh`. `cargo run -p connection-manager-relay --example test_sshd` starts a
 local-only test server to try it against.
 
+## Android version
+
+A native app with SSH (password and key logins) and Telnet built in. It connects directly, so it needs no
+relay. Android 8.0 or later, on 64-bit ARM phones and tablets.
+
+- **Tap** a session to connect; **hold** it to edit, duplicate or delete it.
+- In a terminal, **drag** to scroll, **double-tap** to select a word, and **hold** for copy, paste and
+  *Select by dragging*.
+- The row under the terminal has the keys on-screen keyboards lack. *Ctrl* and *Alt* apply to the next key.
+  Swipe the row sideways for more keys, *Paste* and your snippets.
+- **SSH keys**: *⋮ → SSH keys…* adds a private key from a file or pasted text.
+
+Settings, passwords and keys are stored in the app's private folder, encrypted as on the desktop, and are
+left out of Android's backups. A master password protects them if someone gets into the phone itself.
+Android may stop the app some time after you leave it, which closes its connections.
+
+Not in it yet: SFTP, tunnels, jump hosts, session import.
+
+To build it, install a JDK and the Android SDK (platform, build-tools, NDK), then:
+
+    rustup target add aarch64-linux-android
+    ANDROID_HOME=/path/to/sdk ./android/build.sh
+
+`cargo run --features mobile` runs the same interface in a desktop window.
+
+**Signing:** Android installs an update only if it is signed with the same key as the installed app. Without
+`KEYSTORE` and `KEYSTORE_PASSWORD`, the build script signs with a throwaway key. Releases include an `.apk` only
+when the repository has the secrets `ANDROID_KEYSTORE_BASE64` (the keystore file in base64, with a key named
+`connection-manager`) and `ANDROID_KEYSTORE_PASSWORD`. Never commit the keystore.
+
 ## Code layout
 
 | File | Purpose |
 |---|---|
-| `src/main.rs` | Startup and command-line handling |
+| `src/main.rs`, `src/lib.rs` | Startup and command-line handling |
 | `src/app/mod.rs` | App state, connecting sessions, actions, the frame loop |
 | `src/app/toolbar.rs` | Menu bar, toolbar, quick connect, MultiExec bar, import menu |
 | `src/app/sidebar.rs` | Session tree, SFTP pane, tunnels pane, start screen |
@@ -334,12 +364,14 @@ local-only test server to try it against.
 | `src/mobaxterm.rs` | Reader for MobaXterm `.mxtsessions` exports |
 | `src/putty.rs` | Reader for PuTTY sessions (registry export, `.reg` files, `~/.putty/sessions`) |
 | `src/fonts.rs` | System fallback fonts |
-| `src/web/` | Browser version: SSH (russh) and Telnet over the WebSocket relay |
+| `src/app/mobile.rs` | Android version: the phone layout and key row |
+| `src/remote/` | Browser and Android versions: SSH (russh) and Telnet, over the relay or directly |
+| `src/android.rs`, `android/` | Android version: entry point, Java activity (keyboard, clipboard, file picker), build script |
 | `src/webfs.rs` | Browser version: settings kept in localStorage |
 | `relay/` | `connection-manager-relay`, the WebSocket-to-TCP relay |
 | `web/` | The web page and its build script |
-| `vendor/alacritty_terminal/` | alacritty_terminal, patched to build for the browser |
-| `build.rs` | Embeds the icon and version details in the Windows `.exe` |
+| `vendor/alacritty_terminal/` | alacritty_terminal, patched to build for the browser and Android |
+| `build.rs` | Embeds the icon and version details in the Windows `.exe`; sets the `lite` and `mobile` cfgs |
 | `tools/make_icons.py` | Regenerates `assets/icons/` from [Lucide](https://lucide.dev) (`npm pack lucide-static`) |
 
 `cargo test` covers argument building, quick-connect parsing, key encoding, autofill, config round-trips

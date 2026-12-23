@@ -1,8 +1,8 @@
-//! SSH in the page (russh), over the WebSocket relay.
+//! SSH in the app itself (russh).
 //!
 //! Host keys are checked the way `ssh -o StrictHostKeyChecking=accept-new`
-//! does: the first key seen for a host and port is remembered (in the
-//! browser's storage), and a different key later stops the connection.
+//! does: the first key seen for a host and port is remembered,
+//! and a different key later stops the connection.
 //! Logging in tries the session's private key (or, if none is chosen, the
 //! saved ones), then the saved password, then keyboard-interactive prompts
 //! and passwords typed into the terminal.
@@ -16,28 +16,9 @@ use russh::keys::HashAlg;
 use russh::keys::{PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use russh::{ChannelMsg, Disconnect, MethodKind, MethodSet};
 
-use super::{DIM, RED, RESET, keys, read_line, ws};
+use super::{DIM, RED, RESET, keys, read_line, sys};
 use crate::config::{Session, SshKey};
 use crate::terminal::{Feeder, Remote};
-
-const KNOWN_HOST_PREFIX: &str = "connection-manager:known-host:";
-
-fn storage() -> Option<web_sys::Storage> {
-    web_sys::window().and_then(|w| w.local_storage().ok().flatten())
-}
-
-/// Forget every remembered host key. Returns how many there were.
-pub fn forget_host_keys() -> usize {
-    let Some(s) = storage() else { return 0 };
-    let keys: Vec<String> = (0..s.length().unwrap_or(0))
-        .filter_map(|i| s.key(i).ok().flatten())
-        .filter(|k| k.starts_with(KNOWN_HOST_PREFIX))
-        .collect();
-    for k in &keys {
-        let _ = s.remove_item(k);
-    }
-    keys.len()
-}
 
 /// What the host key check found, reported once the handshake is over.
 enum KeyNote {
@@ -64,13 +45,10 @@ impl client::Handler for Client {
             PublicKeyOrCertificate::Certificate(cert) => cert.public_key().clone(),
         };
         let seen = data.fingerprint(HashAlg::Sha256).to_string();
-        let entry = format!("{KNOWN_HOST_PREFIX}{}", self.target);
-        let saved = storage().and_then(|s| s.get_item(&entry).ok().flatten());
+        let saved = sys::host_key(&self.target);
         let (ok, note) = match saved {
             None => {
-                if let Some(s) = storage() {
-                    let _ = s.set_item(&entry, &seen);
-                }
+                sys::remember_host_key(&self.target, &seen);
                 (true, KeyNote::New(seen))
             }
             Some(saved) if saved == seen => (true, KeyNote::Known),
@@ -81,7 +59,7 @@ impl client::Handler for Client {
     }
 }
 
-/// The private keys saved in this browser.
+/// The private keys saved in the app.
 pub struct Keys {
     pub saved: Vec<SshKey>,
     /// The master password has not been entered, so their contents are missing.
@@ -96,11 +74,11 @@ const MAX_AUTO_KEYS: usize = 3;
 pub async fn run(
     session: Session,
     keys: Keys,
-    url: String,
+    address: sys::Address,
     mut feeder: Feeder,
     mut input: UnboundedReceiver<Remote>,
 ) {
-    if let Err(e) = session_loop(&session, &keys, &url, &mut feeder, &mut input).await {
+    if let Err(e) = session_loop(&session, &keys, &address, &mut feeder, &mut input).await {
         feeder.message(&format!("{RED}{e}{RESET}"));
     }
     feeder.finish();
@@ -109,17 +87,15 @@ pub async fn run(
 async fn session_loop(
     session: &Session,
     keys: &Keys,
-    url: &str,
+    address: &sys::Address,
     feeder: &mut Feeder,
     input: &mut UnboundedReceiver<Remote>,
 ) -> Result<(), String> {
     let host = session.host.trim();
-    let target = format!("{host}:{}", session.port);
+    let target = format!("{host}:{}", session.effective_port());
     let mut size = (80u16, 24u16);
-    feeder.message(&format!(
-        "{DIM}Connecting to {target} through the relay…{RESET}"
-    ));
-    let stream = ws::connect(url)
+    feeder.message(&format!("{DIM}Connecting to {target}{}…{RESET}", sys::VIA));
+    let stream = sys::connect(address)
         .await
         .map_err(|e| format!("Cannot connect to {target}: {e}"))?;
 
@@ -128,7 +104,7 @@ async fn session_loop(
         target: target.clone(),
         note: note.clone(),
     };
-    let config = Arc::new(client::Config::default());
+    let config = Arc::new(sys::ssh_config());
     let connected = client::connect_stream(config, stream, handler).await;
     match note.lock().unwrap().take() {
         Some(KeyNote::New(fp)) => feeder.message(&format!(
@@ -335,7 +311,7 @@ async fn key_login(
         let found: Vec<_> = keys.saved.iter().filter(|k| k.name == chosen).collect();
         if found.is_empty() {
             feeder.message(&format!(
-                "{DIM}The key {chosen} is not saved in this browser; add it under \
+                "{DIM}The key {chosen} is not saved here; add it under \
                  Settings > SSH keys.{RESET}"
             ));
         }

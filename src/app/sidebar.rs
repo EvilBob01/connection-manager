@@ -10,7 +10,7 @@ impl App {
                 (SidebarTab::Sftp, icons::SFTP, "SFTP"),
                 (SidebarTab::Tunnels, icons::TUNNELS, "Tunnels"),
             ];
-            for (tab, icon, label) in tabs.into_iter().take(if WEB { 1 } else { 3 }) {
+            for (tab, icon, label) in tabs.into_iter().take(if LITE { 1 } else { 3 }) {
                 let on = self.sidebar_tab == tab;
                 if ui
                     .add(
@@ -197,7 +197,7 @@ impl App {
     /// File browser for the SSH session in the focused tab, like MobaXterm's
     /// SFTP pane. It opens its own connection with the system sftp client.
     pub(super) fn sftp_ui(&mut self, ui: &mut Ui) {
-        if cfg!(target_arch = "wasm32") {
+        if cfg!(lite) {
             ui.label(
                 RichText::new("The SFTP browser is not available in the browser version yet.")
                     .weak(),
@@ -291,8 +291,15 @@ impl App {
             .auto_shrink([false; 2])
             .show(ui, |ui| {
                 if self.store.sessions.is_empty() {
-                    ui.label(RichText::new("No saved sessions yet.").weak());
-                    if !WEB {
+                    ui.label(
+                        RichText::new(if MOBILE {
+                            "No saved sessions yet. Tap + to add one; hold a session to edit it."
+                        } else {
+                            "No saved sessions yet."
+                        })
+                        .weak(),
+                    );
+                    if !LITE {
                         ui.menu_button("Import sessions…", |ui| self.import_menu(ui));
                     }
                 }
@@ -370,7 +377,10 @@ impl App {
                     s.display_name(),
                 )
                 .frame_when_inactive(false)
-                .min_size(egui::vec2(ui.available_width(), 24.0)),
+                .min_size(egui::vec2(
+                    ui.available_width(),
+                    if MOBILE { 40.0 } else { 24.0 },
+                )),
             );
             let resp = if s.description.is_empty() && s.host.is_empty() {
                 resp
@@ -384,7 +394,8 @@ impl App {
                 }
                 resp.on_hover_text(tip)
             };
-            if resp.double_clicked() {
+            // On a phone one tap connects; holding opens the menu.
+            if resp.double_clicked() || (MOBILE && resp.clicked()) {
                 self.actions.push(Action::Open(s.clone()));
             }
             resp.context_menu(|ui| {
@@ -436,18 +447,18 @@ impl App {
                         save: true,
                     });
                 }
-                if !WEB && icons::tool(ui, icons::SHELL, "Local shell", false).clicked() {
+                if !LITE && icons::tool(ui, icons::SHELL, "Local shell", false).clicked() {
                     self.actions
                         .push(Action::Open(Session::new(Protocol::Local)));
                 }
-                if !WEB && icons::tool(ui, icons::SERIAL, "Serial port", false).clicked() {
+                if !LITE && icons::tool(ui, icons::SERIAL, "Serial port", false).clicked() {
                     self.modal = Some(Modal::Edit {
                         session: Session::new(Protocol::Serial),
                         is_new: true,
                         save: false,
                     });
                 }
-                if !WEB {
+                if !LITE {
                     let import = icons::tool(ui, icons::IMPORT, "Import…", false);
                     egui::Popup::menu(&import).show(|ui| self.import_menu(ui));
                 }

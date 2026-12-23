@@ -398,7 +398,8 @@ impl Settings {
         match self.ime {
             ImeMode::On => true,
             ImeMode::Off => false,
-            ImeMode::Auto => ime_available(),
+            // On a phone this is what brings up the keyboard.
+            ImeMode::Auto => cfg!(mobile) || ime_available(),
         }
     }
 
@@ -423,7 +424,7 @@ impl Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            font_size: 14.0,
+            font_size: if cfg!(mobile) { 12.0 } else { 14.0 },
             scrollback: 10_000,
             dark_mode: true,
             copy_on_select: false,
@@ -477,7 +478,7 @@ struct FileFormat {
     ssh_keys: Vec<SshKey>,
 }
 
-/// Browser version: a private key added by the user, which has no file to
+/// Browser and Android: a private key added by the user, which has no file to
 /// point to. Sessions refer to it by name in `private_key`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(default)]
@@ -491,7 +492,7 @@ pub struct SshKey {
     text_enc: String,
 }
 
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(any(lite, test))]
 impl SshKey {
     pub fn new(name: String, kind: String, text: String) -> Self {
         Self {
@@ -651,15 +652,23 @@ pub fn config_dir() -> PathBuf {
     if cfg!(target_arch = "wasm32") {
         return PathBuf::from("connection-manager");
     }
+    #[cfg(target_os = "android")]
+    return crate::android::files_dir();
+    #[cfg(not(target_os = "android"))]
     dirs::config_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("connection-manager")
+        // Not the desktop app's own settings when trying the phone version.
+        .join(if cfg!(mobile) {
+            "connection-manager-mobile"
+        } else {
+            "connection-manager"
+        })
 }
 
 /// The settings file inside the config folder.
 const CONFIG_FILE: &str = "config.toml";
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(lite), test))]
 /// Carry over the configuration of gcm-rs, as this app was called up to
 /// 0.1.0: its folder becomes ours, and its `gcm.toml` our `config.toml`.
 fn migrate_from_gcm_rs(dir: &Path) {
@@ -684,7 +693,7 @@ fn migrate_from_gcm_rs(dir: &Path) {
 impl Store {
     pub fn load_default() -> Result<Self> {
         let dir = config_dir();
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(lite))]
         migrate_from_gcm_rs(&dir);
         Self::load(&dir)
     }
