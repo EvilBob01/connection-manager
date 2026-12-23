@@ -2,8 +2,8 @@ name: connection-manager release
 
 # Called by ci.yml once a commit on main has passed. If the version in
 # Cargo.toml has no tag yet, this builds it, then creates the tag and a GitHub
-# release with the .deb, .rpm, Windows .exe and the browser version (web app +
-# relay) attached. To release, change the version in Cargo.toml.
+# release with the .deb, .rpm, Windows .exe, the browser version (web app +
+# relay) and the Android .apk attached. To release, change the version in Cargo.toml.
 on:
   workflow_call:
 
@@ -115,14 +115,44 @@ jobs:
           name: windows
           path: connection-manager-*-windows-x86_64.zip
 
+  # Without the signing key there is no .apk in the release: Android refuses
+  # updates signed with a different key, so a throwaway one would not do.
+  android:
+    needs: check
+    if: needs.check.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Build the .apk
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set, so this release has no .apk"
+            exit 0
+          fi
+          export KEYSTORE="$RUNNER_TEMP/release.keystore"
+          printf %s "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
+          ./android/build.sh "connection-manager-$VERSION-android.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: connection-manager-*-android.apk
+          if-no-files-found: ignore
+
   publish:
-    needs: [check, linux, windows]
+    needs: [check, linux, windows, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: dist
-          pattern: '{linux,windows}'
+          pattern: '{linux,windows,android}'
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
@@ -133,4 +163,5 @@ jobs:
             dist/**/*.rpm
             dist/**/*.zip
             dist/**/*.tar.gz
+            dist/**/*.apk
           generate_release_notes: true

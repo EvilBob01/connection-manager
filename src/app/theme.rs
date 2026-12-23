@@ -23,6 +23,23 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
         s.spacing.item_spacing = egui::vec2(6.0, 5.0);
         s.spacing.menu_margin = egui::Margin::same(8);
         s.spacing.interact_size.y = 22.0;
+        if super::MOBILE {
+            // Sized for fingers and a narrow screen.
+            s.spacing.button_padding = egui::vec2(10.0, 8.0);
+            s.spacing.item_spacing = egui::vec2(8.0, 8.0);
+            s.spacing.interact_size.y = 36.0;
+            s.spacing.icon_width = 20.0;
+            s.interaction.interact_radius = 12.0;
+            for (style, size) in [
+                (egui::TextStyle::Body, 14.0),
+                (egui::TextStyle::Button, 14.0),
+                (egui::TextStyle::Small, 12.0),
+            ] {
+                if let Some(f) = s.text_styles.get_mut(&style) {
+                    f.size = size;
+                }
+            }
+        }
     });
 }
 

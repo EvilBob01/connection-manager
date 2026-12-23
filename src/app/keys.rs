@@ -4,7 +4,8 @@
 
 use super::*;
 use crate::config::SshKey;
-use crate::web::keys::{Picked, describe, pick_file};
+use crate::remote::keys::{Picked, describe};
+use crate::remote::pick_file;
 
 #[derive(Default)]
 pub(super) struct KeysWindow {
@@ -21,7 +22,7 @@ impl App {
         let Some(mut w) = self.keys_window.take() else {
             return;
         };
-        if let Some(result) = w.picked.borrow_mut().take() {
+        if let Some(result) = w.picked.lock().unwrap().take() {
             match result {
                 Ok((name, text)) => {
                     if w.name.trim().is_empty() {
@@ -35,12 +36,9 @@ impl App {
         }
         let mut open = true;
         let mut close = false;
-        egui::Window::new("SSH keys")
-            .collapsible(false)
-            .resizable(false)
+        dialogs::dialog(ctx, "SSH keys")
             .order(egui::Order::Foreground)
             .open(&mut open)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 if self.store.is_locked() {
                     ui.label("The saved keys are locked: enter the master password first.");
@@ -59,10 +57,13 @@ impl App {
                 if !self.store.has_master_password() {
                     ui.separator();
                     ui.label(
-                        RichText::new(
+                        RichText::new(if MOBILE {
+                            "Without a master password, anyone who gets into this app's \
+                                 storage can use keys that have no passphrase."
+                        } else {
                             "Without a master password, anyone who can use this browser \
-                             profile can get at keys that have no passphrase.",
-                        )
+                                 profile can get at keys that have no passphrase."
+                        })
                         .weak()
                         .small(),
                     );
@@ -107,7 +108,7 @@ impl App {
 
     fn add_key_form(&mut self, ui: &mut Ui, w: &mut KeysWindow) {
         ui.horizontal(|ui| {
-            ui.label("Add a private key:");
+            ui.label(if MOBILE { "Add:" } else { "Add a private key:" });
             if ui.button("Choose file…").clicked()
                 && let Err(e) = pick_file(ui.ctx(), &w.picked)
             {
@@ -123,7 +124,7 @@ impl App {
                     egui::TextEdit::multiline(&mut w.text)
                         .font(egui::TextStyle::Monospace)
                         .desired_rows(5)
-                        .desired_width(480.0)
+                        .desired_width(if MOBILE { ui.available_width() } else { 480.0 })
                         .hint_text("-----BEGIN OPENSSH PRIVATE KEY-----"),
                 );
             });

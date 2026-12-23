@@ -2,6 +2,25 @@
 
 use super::*;
 
+/// A dialog window: centred, or on a phone at the top and scrolling, as the
+/// on-screen keyboard can take half the height.
+pub(super) fn dialog(
+    ctx: &egui::Context,
+    title: impl Into<egui::WidgetText>,
+) -> egui::Window<'static> {
+    let window = egui::Window::new(title).collapsible(false).resizable(false);
+    if MOBILE {
+        let room = ctx.content_rect().size() - egui::vec2(16.0, 64.0);
+        window
+            .anchor(egui::Align2::CENTER_TOP, [0.0, 4.0])
+            .max_width(room.x)
+            .max_height(room.y)
+            .vscroll(room.y < 620.0)
+    } else {
+        window.anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+    }
+}
+
 impl App {
     pub(super) fn modal_ui(&mut self, ctx: &egui::Context) {
         let Some(mut modal) = self.modal.take() else {
@@ -19,83 +38,76 @@ impl App {
                 } else {
                     "Edit session"
                 };
-                egui::Window::new(title)
-                    .collapsible(false)
-                    .resizable(false)
-                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                    .show(ctx, |ui| {
-                        let keys: Vec<String> =
-                            self.store.ssh_keys.iter().map(|k| k.name.clone()).collect();
-                        session_form(
-                            ui,
-                            session,
-                            &self.store.folders(),
-                            self.store.is_locked(),
-                            &keys,
-                            &mut self.actions,
-                        );
-                        ui.separator();
-                        if *is_new {
-                            ui.checkbox(save, "Save to session list");
-                        }
-                        ui.horizontal(|ui| {
-                            let valid = session.protocol == Protocol::Local
-                                || !session.host.trim().is_empty();
-                            let connect_label = if *save { "Save and connect" } else { "Connect" };
-                            if ui
-                                .add_enabled(valid, egui::Button::new(connect_label))
-                                .clicked()
-                            {
-                                session.host = session.host.trim().to_string();
-                                if *save {
-                                    self.store.upsert(session.clone());
-                                    self.save();
-                                }
-                                self.actions.push(Action::Open(session.clone()));
-                                keep = false;
-                            }
-                            if *save && ui.add_enabled(valid, egui::Button::new("Save")).clicked() {
-                                session.host = session.host.trim().to_string();
+                dialog(ctx, title).show(ctx, |ui| {
+                    let keys: Vec<String> =
+                        self.store.ssh_keys.iter().map(|k| k.name.clone()).collect();
+                    session_form(
+                        ui,
+                        session,
+                        &self.store.folders(),
+                        self.store.is_locked(),
+                        &keys,
+                        &mut self.actions,
+                    );
+                    ui.separator();
+                    if *is_new {
+                        ui.checkbox(save, "Save to session list");
+                    }
+                    ui.horizontal(|ui| {
+                        let valid =
+                            session.protocol == Protocol::Local || !session.host.trim().is_empty();
+                        let connect_label = if *save { "Save and connect" } else { "Connect" };
+                        if ui
+                            .add_enabled(valid, egui::Button::new(connect_label))
+                            .clicked()
+                        {
+                            session.host = session.host.trim().to_string();
+                            if *save {
                                 self.store.upsert(session.clone());
                                 self.save();
-                                keep = false;
                             }
-                            if ui.button("Cancel").clicked()
-                                || ui.input(|i| i.key_pressed(Key::Escape))
-                            {
-                                keep = false;
-                            }
-                        });
+                            self.actions.push(Action::Open(session.clone()));
+                            keep = false;
+                        }
+                        if *save && ui.add_enabled(valid, egui::Button::new("Save")).clicked() {
+                            session.host = session.host.trim().to_string();
+                            self.store.upsert(session.clone());
+                            self.save();
+                            keep = false;
+                        }
+                        if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape))
+                        {
+                            keep = false;
+                        }
                     });
+                });
             }
             Modal::Settings(s) => {
-                egui::Window::new("Settings")
-                    .collapsible(false)
-                    .resizable(false)
-                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                    .show(ctx, |ui| {
-                        settings_form(ui, s, &mut self.actions);
-                        ui.separator();
-                        ui.horizontal(|ui| {
-                            if ui.button("Save").clicked() {
-                                super::theme::apply(ctx, s.dark_mode);
-                                if s.font_path != self.store.settings.font_path {
-                                    crate::fonts::install(ctx, &s.font_path);
-                                }
-                                self.store.settings = s.clone();
-                                self.save();
-                                keep = false;
+                dialog(ctx, "Settings").show(ctx, |ui| {
+                    settings_form(ui, s, &mut self.actions);
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui.button("Save").clicked() {
+                            super::theme::apply(ctx, s.dark_mode);
+                            if s.font_path != self.store.settings.font_path {
+                                crate::fonts::install(ctx, &s.font_path);
                             }
-                            if ui.button("Cancel").clicked() {
-                                keep = false;
-                            }
+                            self.store.settings = s.clone();
+                            self.save();
+                            keep = false;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            keep = false;
+                        }
+                        if !MOBILE {
                             ui.label(
                                 RichText::new(self.store.path().display().to_string())
                                     .weak()
                                     .small(),
                             );
-                        });
+                        }
                     });
+                });
             }
             Modal::ConfirmClose(id) => {
                 let id = *id;
@@ -134,57 +146,52 @@ impl App {
                     .filter(|s| !self.store.has_equivalent(s))
                     .count();
                 let dup = imported.sessions.len() - new;
-                egui::Window::new("Import sessions")
-                    .collapsible(false)
-                    .resizable(false)
-                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                    .show(ctx, |ui| {
-                        ui.label(RichText::new(source.as_str()).weak().small());
-                        ui.label(format!("{new} new session(s) to import."));
-                        if dup > 0 {
-                            ui.label(format!(
-                                "{dup} already in your list will be left as they are."
-                            ));
-                        }
-                        if !imported.skipped.is_empty() {
-                            egui::CollapsingHeader::new(format!(
-                                "{} entr{} cannot be imported",
-                                imported.skipped.len(),
-                                if imported.skipped.len() == 1 {
-                                    "y"
-                                } else {
-                                    "ies"
-                                }
-                            ))
-                            .show(ui, |ui| {
-                                egui::ScrollArea::vertical()
-                                    .max_height(160.0)
-                                    .show(ui, |ui| {
-                                        for why in &imported.skipped {
-                                            ui.label(RichText::new(why).small());
-                                        }
-                                    });
-                            });
-                        }
-                        ui.separator();
-                        ui.horizontal(|ui| {
-                            if ui
-                                .add_enabled(new > 0, egui::Button::new("Import"))
-                                .clicked()
-                            {
-                                let sessions = std::mem::take(&mut imported.sessions);
-                                let (added, _) = self.store.import(sessions);
-                                self.save();
-                                self.info(format!("Imported {added} session(s)"));
-                                keep = false;
+                dialog(ctx, "Import sessions").show(ctx, |ui| {
+                    ui.label(RichText::new(source.as_str()).weak().small());
+                    ui.label(format!("{new} new session(s) to import."));
+                    if dup > 0 {
+                        ui.label(format!(
+                            "{dup} already in your list will be left as they are."
+                        ));
+                    }
+                    if !imported.skipped.is_empty() {
+                        egui::CollapsingHeader::new(format!(
+                            "{} entr{} cannot be imported",
+                            imported.skipped.len(),
+                            if imported.skipped.len() == 1 {
+                                "y"
+                            } else {
+                                "ies"
                             }
-                            if ui.button("Cancel").clicked()
-                                || ui.input(|i| i.key_pressed(Key::Escape))
-                            {
-                                keep = false;
-                            }
+                        ))
+                        .show(ui, |ui| {
+                            egui::ScrollArea::vertical()
+                                .max_height(160.0)
+                                .show(ui, |ui| {
+                                    for why in &imported.skipped {
+                                        ui.label(RichText::new(why).small());
+                                    }
+                                });
                         });
+                    }
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(new > 0, egui::Button::new("Import"))
+                            .clicked()
+                        {
+                            let sessions = std::mem::take(&mut imported.sessions);
+                            let (added, _) = self.store.import(sessions);
+                            self.save();
+                            self.info(format!("Imported {added} session(s)"));
+                            keep = false;
+                        }
+                        if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape))
+                        {
+                            keep = false;
+                        }
                     });
+                });
             }
             Modal::EditTunnel { tunnel, is_new } => {
                 let title = if *is_new { "New tunnel" } else { "Edit tunnel" };
@@ -195,11 +202,8 @@ impl App {
                     .filter(|s| s.protocol == Protocol::Ssh)
                     .map(|s| (s.id, s.display_name()))
                     .collect();
-                egui::Window::new(title)
-                    .collapsible(false)
-                    .resizable(false)
-                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                    .min_width(500.0)
+                dialog(ctx, title)
+                    .min_width(if MOBILE { 0.0 } else { 500.0 })
                     .show(ctx, |ui| {
                         tunnel_form(ui, tunnel, &ssh);
                         ui.separator();
@@ -260,40 +264,32 @@ impl App {
             }
             Modal::RenameTab { id, title } => {
                 let id = *id;
-                egui::Window::new("Rename tab")
-                    .collapsible(false)
-                    .resizable(false)
-                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                    .show(ctx, |ui| {
-                        let r = ui.add(egui::TextEdit::singleline(title).desired_width(260.0));
-                        crate::app::focus_on_open(ui, &r);
-                        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                        ui.horizontal(|ui| {
-                            let apply = ui.button("Rename").clicked() || enter;
-                            let reset = ui.button("Use session name").clicked();
-                            if apply || reset {
-                                let new = (apply && !title.trim().is_empty())
-                                    .then(|| title.trim().to_string());
-                                if let Some((_, tab)) =
-                                    self.dock.iter_all_tabs_mut().find(|(_, t)| t.id == id)
-                                {
-                                    tab.custom_title = new;
-                                }
-                                keep = false;
-                            }
-                            if ui.button("Cancel").clicked()
-                                || ui.input(|i| i.key_pressed(Key::Escape))
+                dialog(ctx, "Rename tab").show(ctx, |ui| {
+                    let r = ui.add(egui::TextEdit::singleline(title).desired_width(260.0));
+                    crate::app::focus_on_open(ui, &r);
+                    let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                    ui.horizontal(|ui| {
+                        let apply = ui.button("Rename").clicked() || enter;
+                        let reset = ui.button("Use session name").clicked();
+                        if apply || reset {
+                            let new = (apply && !title.trim().is_empty())
+                                .then(|| title.trim().to_string());
+                            if let Some((_, tab)) =
+                                self.dock.iter_all_tabs_mut().find(|(_, t)| t.id == id)
                             {
-                                keep = false;
+                                tab.custom_title = new;
                             }
-                        });
+                            keep = false;
+                        }
+                        if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape))
+                        {
+                            keep = false;
+                        }
                     });
+                });
             }
             Modal::Snippets { items, selected } => {
-                egui::Window::new("Snippets")
-                    .collapsible(false)
-                    .resizable(false)
-                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                dialog(ctx, "Snippets")
                     .show(ctx, |ui| {
                         ui.label(
                             RichText::new(
@@ -303,10 +299,16 @@ impl App {
                             .weak()
                             .small(),
                         );
-                        ui.horizontal_top(|ui| {
+                        let layout = if MOBILE {
+                            egui::Layout::top_down(egui::Align::Min)
+                        } else {
+                            egui::Layout::left_to_right(egui::Align::Min)
+                        };
+                        let field = ui.available_width().min(320.0);
+                        ui.with_layout(layout, |ui| {
                             ui.vertical(|ui| {
                                 ui.set_width(170.0);
-                                egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
+                                egui::ScrollArea::vertical().max_height(if MOBILE { 110.0 } else { 240.0 }).show(ui, |ui| {
                                     for (i, sn) in items.iter().enumerate() {
                                         let name = if sn.name.is_empty() { "(unnamed)" } else { sn.name.as_str() };
                                         if ui.selectable_label(*selected == Some(i), name).clicked() {
@@ -332,12 +334,12 @@ impl App {
                             ui.separator();
                             ui.vertical(|ui| match selected.and_then(|i| items.get_mut(i)) {
                                 Some(sn) => {
-                                    ui.add(egui::TextEdit::singleline(&mut sn.name).hint_text("name").desired_width(320.0));
+                                    ui.add(egui::TextEdit::singleline(&mut sn.name).hint_text("name").desired_width(field));
                                     ui.add(
                                         egui::TextEdit::multiline(&mut sn.text)
                                             .code_editor()
                                             .desired_rows(8)
-                                            .desired_width(320.0)
+                                            .desired_width(field)
                                             .hint_text("commands, one per line"),
                                     );
                                     ui.checkbox(&mut sn.press_enter, "Press Enter after the last line");
@@ -364,62 +366,53 @@ impl App {
                     });
             }
             Modal::Unlock { password, error } => {
-                egui::Window::new("Unlock saved passwords")
-                    .collapsible(false)
-                    .resizable(false)
-                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                    .show(ctx, |ui| {
-                        ui.label("Saved passwords are protected by a master password.");
-                        // Not focused automatically: this dialog opens while the window
-                        // starts, and taking focus then left the input method dropping keys.
-                        let r = ui.add(
-                            egui::TextEdit::singleline(password)
-                                .password(true)
-                                .hint_text("click here, type, press Enter")
-                                .desired_width(260.0),
-                        );
-                        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                        if let Some(e) = error.as_ref() {
-                            ui.label(RichText::new(e).color(Color32::from_rgb(230, 80, 80)));
-                        }
-                        ui.horizontal(|ui| {
-                            if ui.button("Unlock").clicked() || enter {
-                                match self.store.unlock(password) {
-                                    Ok(()) => {
-                                        keep = false;
-                                        self.info("Saved passwords unlocked");
-                                        self.start_autostart_tunnels();
-                                        if self.store.settings.restore_tabs
-                                            && self.dock.iter_all_tabs().next().is_none()
-                                        {
-                                            self.restore_layout(ctx);
-                                        }
-                                    }
-                                    Err(e) => {
-                                        *error = Some(format!("{e:#}"));
-                                        password.clear();
+                dialog(ctx, "Unlock saved passwords").show(ctx, |ui| {
+                    ui.label("Saved passwords are protected by a master password.");
+                    // Not focused automatically: this dialog opens while the window
+                    // starts, and taking focus then left the input method dropping keys.
+                    let r = ui.add(
+                        egui::TextEdit::singleline(password)
+                            .password(true)
+                            .hint_text("click here, type, press Enter")
+                            .desired_width(260.0),
+                    );
+                    let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                    if let Some(e) = error.as_ref() {
+                        ui.label(RichText::new(e).color(Color32::from_rgb(230, 80, 80)));
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("Unlock").clicked() || enter {
+                            match self.store.unlock(password) {
+                                Ok(()) => {
+                                    keep = false;
+                                    self.info("Saved passwords unlocked");
+                                    self.start_autostart_tunnels();
+                                    if self.store.settings.restore_tabs
+                                        && self.dock.iter_all_tabs().next().is_none()
+                                    {
+                                        self.restore_layout(ctx);
                                     }
                                 }
+                                Err(e) => {
+                                    *error = Some(format!("{e:#}"));
+                                    password.clear();
+                                }
                             }
-                            if ui
-                                .button("Continue without")
-                                .on_hover_text(
-                                    "Sessions connect, but saved passwords are not typed in",
-                                )
-                                .clicked()
-                            {
-                                keep = false;
-                                self.start_autostart_tunnels();
-                            }
-                        });
+                        }
+                        if ui
+                            .button("Continue without")
+                            .on_hover_text("Sessions connect, but saved passwords are not typed in")
+                            .clicked()
+                        {
+                            keep = false;
+                            self.start_autostart_tunnels();
+                        }
                     });
+                });
             }
             Modal::MasterPassword { new, repeat, error } => {
                 let has = self.store.has_master_password();
-                egui::Window::new("Master password")
-                    .collapsible(false)
-                    .resizable(false)
-                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                dialog(ctx, "Master password")
                     .show(ctx, |ui| {
                         ui.label(if has {
                             "Saved passwords are protected by a master password. Set a new one, or remove it."
@@ -468,18 +461,14 @@ impl App {
                     });
             }
             Modal::About => {
-                egui::Window::new("About")
-                    .collapsible(false)
-                    .resizable(false)
-                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                    .show(ctx, |ui| {
-                        ui.heading(format!("Connection Manager {}", env!("CARGO_PKG_VERSION")));
-                        ui.label("Rust/egui rewrite of the tabbed connection manager.");
-                        ui.label("Terminal emulation by alacritty_terminal.");
-                        if ui.button("Close").clicked() {
-                            keep = false;
-                        }
-                    });
+                dialog(ctx, "About").show(ctx, |ui| {
+                    ui.heading(format!("Connection Manager {}", env!("CARGO_PKG_VERSION")));
+                    ui.label("Rust/egui rewrite of the tabbed connection manager.");
+                    ui.label("Terminal emulation by alacritty_terminal.");
+                    if ui.button("Close").clicked() {
+                        keep = false;
+                    }
+                });
             }
         }
         if keep && self.modal.is_none() {
@@ -495,22 +484,18 @@ fn confirm(
     keep: &mut bool,
     mut on_yes: impl FnMut(),
 ) {
-    egui::Window::new(title)
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .show(ctx, |ui| {
-            ui.label(text);
-            ui.horizontal(|ui| {
-                if ui.button("Yes").clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
-                    on_yes();
-                    *keep = false;
-                }
-                if ui.button("No").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
-                    *keep = false;
-                }
-            });
+    dialog(ctx, title).show(ctx, |ui| {
+        ui.label(text);
+        ui.horizontal(|ui| {
+            if ui.button("Yes").clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                on_yes();
+                *keep = false;
+            }
+            if ui.button("No").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                *keep = false;
+            }
         });
+    });
 }
 
 fn session_form(
@@ -529,7 +514,7 @@ fn session_form(
             ui.horizontal_wrapped(|ui| {
                 for p in Protocol::ALL
                     .into_iter()
-                    .filter(|p| !WEB || matches!(p, Protocol::Ssh | Protocol::Telnet))
+                    .filter(|p| !LITE || matches!(p, Protocol::Ssh | Protocol::Telnet))
                 {
                     let on = s.protocol == p;
                     let b = egui::Button::image_and_text(
@@ -663,7 +648,9 @@ fn session_form(
                     ui.label("Host");
                     ui.horizontal(|ui| {
                         ui.text_edit_singleline(&mut s.host);
-                        ui.label("Port");
+                        if !MOBILE {
+                            ui.label("Port");
+                        }
                         let mut port = if s.port == 0 {
                             String::new()
                         } else {
@@ -713,7 +700,7 @@ fn session_form(
             }
             if s.protocol == Protocol::Ssh {
                 ui.label("Private key");
-                if WEB {
+                if LITE {
                     key_choice(ui, &mut s.private_key, keys, actions);
                 } else {
                     ui.add(
@@ -724,7 +711,7 @@ fn session_form(
                 ui.end_row();
             }
             // The rest of the ssh options are for the ssh program.
-            if s.protocol == Protocol::Ssh && !WEB {
+            if s.protocol == Protocol::Ssh && !LITE {
                 ui.label("Options");
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut s.x11, "X11 forwarding");
@@ -754,7 +741,7 @@ fn session_form(
                 }
                 ui.end_row();
             }
-            if !WEB && matches!(s.protocol, Protocol::Ssh | Protocol::Telnet) {
+            if !LITE && matches!(s.protocol, Protocol::Ssh | Protocol::Telnet) {
                 ui.label("Extra arguments");
                 let r = ui.text_edit_singleline(&mut s.extra_args);
                 if s.protocol == Protocol::Telnet {
@@ -778,7 +765,7 @@ fn session_form(
                     color_choice(ui, &mut s.bg_color, "Background", [0x1e, 0x1e, 0x1e]);
                 });
                 ui.end_row();
-                if !WEB {
+                if !LITE {
                     ui.label("Logging");
                     ui.checkbox(&mut s.log, "Save terminal output to a log file");
                     ui.end_row();
@@ -799,7 +786,7 @@ fn key_choice(ui: &mut Ui, chosen: &mut String, keys: &[String], actions: &mut V
         } else if keys.contains(chosen) {
             chosen.clone()
         } else {
-            format!("{chosen} (not in this browser)")
+            format!("{chosen} (not saved here)")
         };
         egui::ComboBox::from_id_salt("private_key")
             .selected_text(label)
@@ -810,7 +797,10 @@ fn key_choice(ui: &mut Ui, chosen: &mut String, keys: &[String], actions: &mut V
                     ui.selectable_value(chosen, k.clone(), k);
                 }
             });
-        if ui.button("SSH keys…").clicked() {
+        if ui
+            .button(if MOBILE { "Keys…" } else { "SSH keys…" })
+            .clicked()
+        {
             actions.push(Action::ManageKeys);
         }
     });
@@ -934,13 +924,15 @@ fn settings_form(ui: &mut Ui, s: &mut Settings, actions: &mut Vec<Action>) {
     egui::ScrollArea::vertical()
         .max_height(ui.ctx().content_rect().height() * 0.7)
         .show(ui, |ui| {
-            if cfg!(target_arch = "wasm32") {
+            if cfg!(lite) {
                 web_settings_grid(ui, s, actions);
             } else {
                 settings_grid(ui, s);
             }
-            ui.separator();
-            shortcuts_form(ui, s);
+            if !MOBILE {
+                ui.separator();
+                shortcuts_form(ui, s);
+            }
         });
 }
 
@@ -997,7 +989,7 @@ fn shortcuts_form(ui: &mut Ui, s: &mut Settings) {
     });
 }
 
-/// The settings that mean something in the browser version.
+/// The settings that mean something in the browser and Android versions.
 fn web_settings_grid(ui: &mut Ui, s: &mut Settings, actions: &mut Vec<Action>) {
     egui::Grid::new("web_settings_form")
         .num_columns(2)
@@ -1016,31 +1008,35 @@ fn web_settings_grid(ui: &mut Ui, s: &mut Settings, actions: &mut Vec<Action>) {
             ui.label("");
             ui.checkbox(&mut s.dark_mode, "Dark theme");
             ui.end_row();
-            ui.label("");
-            ui.checkbox(&mut s.copy_on_select, "Copy on select");
-            ui.end_row();
+            if !MOBILE {
+                ui.label("");
+                ui.checkbox(&mut s.copy_on_select, "Copy on select");
+                ui.end_row();
+            }
             ui.label("");
             ui.checkbox(&mut s.confirm_close_tab, "Ask before closing a tab");
             ui.end_row();
-            ui.label("Relay");
-            ui.add(
-                egui::TextEdit::singleline(&mut s.relay_url)
-                    .hint_text("/relay on this server")
-                    .desired_width(320.0),
-            )
-            .on_hover_text(
-                "The WebSocket relay that SSH and Telnet connect through, \
+            if WEB {
+                ui.label("Relay");
+                ui.add(
+                    egui::TextEdit::singleline(&mut s.relay_url)
+                        .hint_text("/relay on this server")
+                        .desired_width(320.0),
+                )
+                .on_hover_text(
+                    "The WebSocket relay that SSH and Telnet connect through, \
                  e.g. wss://example.net/relay",
-            );
-            ui.end_row();
-            ui.label("Relay token");
-            ui.add(
-                egui::TextEdit::singleline(&mut s.relay_token)
-                    .password(true)
-                    .hint_text("only if the relay was started with --token")
-                    .desired_width(320.0),
-            );
-            ui.end_row();
+                );
+                ui.end_row();
+                ui.label("Relay token");
+                ui.add(
+                    egui::TextEdit::singleline(&mut s.relay_token)
+                        .password(true)
+                        .hint_text("only if the relay was started with --token")
+                        .desired_width(320.0),
+                );
+                ui.end_row();
+            }
             ui.label("SSH keys");
             if ui.button("Add or remove keys…").clicked() {
                 actions.push(Action::ManageKeys);
@@ -1055,9 +1051,9 @@ fn web_settings_grid(ui: &mut Ui, s: &mut Settings, actions: &mut Vec<Action>) {
                 )
                 .clicked()
             {
-                #[cfg(target_arch = "wasm32")]
+                #[cfg(lite)]
                 {
-                    let n = crate::web::forget_host_keys();
+                    let n = crate::remote::forget_host_keys();
                     log::info!("forgot {n} host key(s)");
                 }
             }
@@ -1191,13 +1187,13 @@ fn settings_grid(ui: &mut Ui, s: &mut Settings) {
 
 /// Serial ports to offer in the session editor.
 fn serial_ports() -> Vec<String> {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(lite))]
     {
         serialport::available_ports()
             .map(|ports| ports.into_iter().map(|p| p.port_name).collect())
             .unwrap_or_default()
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(lite)]
     {
         Vec::new()
     }

@@ -22,7 +22,7 @@ use eframe::egui::{
     self, Align2, Color32, Event, EventFilter, FontId, ImeEvent, Key, Modifiers, MouseWheelUnit,
     PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(lite))]
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
 use crate::config::{FlowControl, Parity, SerialSettings};
@@ -122,13 +122,13 @@ trait Backend: Send {
     fn kill(&mut self);
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(lite))]
 struct PtyBackend {
     master: Box<dyn portable_pty::MasterPty + Send>,
     child: Box<dyn portable_pty::Child + Send + Sync>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(lite))]
 impl Backend for PtyBackend {
     fn resize(&mut self, cols: u16, rows: u16) {
         let _ = self.master.resize(PtySize {
@@ -288,13 +288,13 @@ impl Backend for TelnetBackend {
 }
 
 /// Serial reads time out so the thread can notice it was asked to stop.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(lite))]
 struct SerialReader {
     port: Box<dyn serialport::SerialPort>,
     stop: Arc<AtomicBool>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(lite))]
 impl Read for SerialReader {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         loop {
@@ -332,7 +332,7 @@ impl Feeder {
     }
 
     /// Show a line of status text (connecting, errors) in the terminal.
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    #[cfg_attr(not(lite), allow(dead_code))]
     pub fn message(&mut self, text: &str) {
         self.feed(format!("{}\r\n", text.replace('\n', "\r\n")).as_bytes());
     }
@@ -345,7 +345,7 @@ impl Feeder {
 }
 
 /// What the terminal asks of a connection driven from outside.
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+#[cfg_attr(not(lite), allow(dead_code))]
 pub enum Remote {
     Data(Vec<u8>),
     Resize(u16, u16),
@@ -449,10 +449,14 @@ pub struct Terminal {
     preedit: String,
     /// User input since the app last called `take_input`.
     recorded: Vec<Input>,
+    /// Ctrl and Alt from the phone's key row, for the next key only.
+    held: Modifiers,
+    /// Phone: dragging selects text instead of scrolling, until it has once.
+    selecting: bool,
 }
 
 impl Terminal {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(lite))]
     pub fn spawn_pty(
         ctx: &egui::Context,
         program: &str,
@@ -509,7 +513,7 @@ impl Terminal {
         ))
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(lite))]
     pub fn open_serial(
         ctx: &egui::Context,
         device: &str,
@@ -631,7 +635,7 @@ impl Terminal {
     /// A terminal whose connection is driven from outside, by the browser
     /// build's SSH and Telnet tasks: they get typed input and size changes
     /// from the receiver, and give output to the [`Feeder`].
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    #[cfg_attr(not(lite), allow(dead_code))]
     pub fn remote(
         ctx: &egui::Context,
         autofill: Autofill,
@@ -703,6 +707,8 @@ impl Terminal {
             focus_pending: true,
             preedit: String::new(),
             recorded: Vec::new(),
+            held: Modifiers::NONE,
+            selecting: false,
         };
         (terminal, feeder)
     }
@@ -719,6 +725,36 @@ impl Terminal {
     /// Type text as if the user had (snippets): recorded for MultiExec.
     pub fn send_text(&mut self, text: &str) {
         self.input(Input::Bytes(text.as_bytes().to_vec()));
+    }
+
+    #[cfg_attr(not(mobile), allow(dead_code))]
+    pub fn held(&self) -> Modifiers {
+        self.held
+    }
+
+    #[cfg_attr(not(mobile), allow(dead_code))]
+    /// Apply these modifiers to the next key or character.
+    pub fn hold(&mut self, modifiers: Modifiers) {
+        self.held = modifiers;
+    }
+
+    #[cfg_attr(not(mobile), allow(dead_code))]
+    /// Press a key, with the held modifiers.
+    pub fn press(&mut self, key: Key) {
+        let held = std::mem::take(&mut self.held);
+        self.input(Input::Key(key, held));
+    }
+
+    /// Type text, with the held modifiers on its first character.
+    pub fn type_text(&mut self, text: &str) {
+        let held = std::mem::take(&mut self.held);
+        self.input(Input::Bytes(with_modifiers(text, held)));
+    }
+
+    pub fn paste_clipboard(&mut self) {
+        if let Some(text) = read_clipboard() {
+            self.input(Input::Paste(text));
+        }
     }
 
     pub fn is_exited(&mut self) -> bool {
@@ -909,14 +945,18 @@ impl Terminal {
         }
 
         let cell = vec2(cw, ch);
-        self.handle_mouse(
-            ui,
-            &response,
-            rect,
-            cell,
-            copy_on_select,
-            paste_on_right_click,
-        );
+        if cfg!(mobile) {
+            self.handle_touch(&response, rect, cell);
+        } else {
+            self.handle_mouse(
+                ui,
+                &response,
+                rect,
+                cell,
+                copy_on_select,
+                paste_on_right_click,
+            );
+        }
         if focused {
             self.handle_keys(ui);
         }
@@ -970,6 +1010,94 @@ impl Terminal {
         Point::new(Line(row as i32 - offset), Column(col))
     }
 
+    /// Scroll back (positive) or forward by wheel steps of `lines` lines.
+    fn scroll(&self, steps: i32, lines: i32, report: bool, (col, row, _): (usize, usize, Side)) {
+        let mode = *self.term.lock().unwrap().mode();
+        if report {
+            let button = if steps > 0 { 64 } else { 65 };
+            for _ in 0..steps.abs() {
+                self.report_mouse(mode, button, col, row, true);
+            }
+        } else if mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
+            // less, man, vim: turn the wheel into arrow keys.
+            let key: &[u8] = match (steps > 0, mode.contains(TermMode::APP_CURSOR)) {
+                (true, true) => b"\x1bOA",
+                (true, false) => b"\x1b[A",
+                (false, true) => b"\x1bOB",
+                (false, false) => b"\x1b[B",
+            };
+            for _ in 0..steps.abs() * lines {
+                self.write(key);
+            }
+        } else {
+            self.term
+                .lock()
+                .unwrap()
+                .scroll_display(Scroll::Delta(steps * lines));
+        }
+    }
+
+    /// Fingers: drag to scroll, tap to click (in programs that use the
+    /// mouse), double tap to select a word, hold for the menu.
+    fn handle_touch(&mut self, response: &egui::Response, rect: Rect, cell: Vec2) {
+        let mode = *self.term.lock().unwrap().mode();
+        let report = mode.intersects(TermMode::MOUSE_MODE);
+        if let Some(pos) = response.interact_pointer_pos() {
+            let at @ (col, row, side) = self.cell_at(rect, cell, pos);
+            if response.dragged() && !self.selecting {
+                self.scroll_acc += response.drag_delta().y / cell.y;
+                let steps = self.scroll_acc.trunc() as i32;
+                self.scroll_acc -= steps as f32;
+                if steps != 0 {
+                    self.scroll(steps, 1, report, at);
+                }
+            } else {
+                let mut term = self.term.lock().unwrap();
+                let point = Self::grid_point(&term, col, row);
+                if response.drag_started() {
+                    term.selection = Some(Selection::new(SelectionType::Simple, point, side));
+                } else if response.dragged() || response.drag_stopped() {
+                    if let Some(sel) = term.selection.as_mut() {
+                        sel.update(point, side);
+                    }
+                } else if response.triple_clicked() {
+                    term.selection = Some(Selection::new(SelectionType::Lines, point, side));
+                } else if response.double_clicked() {
+                    term.selection = Some(Selection::new(SelectionType::Semantic, point, side));
+                } else if response.clicked() {
+                    term.selection = None;
+                    drop(term);
+                    if report {
+                        self.report_mouse(mode, 0, col, row, true);
+                        self.report_mouse(mode, 0, col, row, false);
+                    }
+                }
+            }
+        }
+        if response.drag_stopped() {
+            self.selecting = false;
+        }
+        response.context_menu(|ui| {
+            let selection = self.selection_text();
+            if ui
+                .add_enabled(selection.is_some(), egui::Button::new("Copy"))
+                .clicked()
+            {
+                ui.ctx().copy_text(selection.unwrap_or_default());
+                self.term.lock().unwrap().selection = None;
+            }
+            if ui.button("Paste").clicked() {
+                self.paste_clipboard();
+            }
+            if ui.button("Select by dragging").clicked() {
+                self.selecting = true;
+            }
+            if ui.button("Clear scrollback").clicked() {
+                self.clear_scrollback();
+            }
+        });
+    }
+
     fn handle_mouse(
         &mut self,
         ui: &mut Ui,
@@ -998,30 +1126,8 @@ impl Terminal {
                         continue;
                     }
                     self.scroll_acc -= steps as f32;
-                    if report {
-                        let pos = ui.input(|i| i.pointer.hover_pos()).unwrap_or(rect.min);
-                        let (col, row, _) = self.cell_at(rect, cell, pos);
-                        let button = if steps > 0 { 64 } else { 65 };
-                        for _ in 0..steps.abs() {
-                            self.report_mouse(mode, button, col, row, true);
-                        }
-                    } else if mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
-                        // less, man, vim: turn the wheel into arrow keys.
-                        let key: &[u8] = match (steps > 0, mode.contains(TermMode::APP_CURSOR)) {
-                            (true, true) => b"\x1bOA",
-                            (true, false) => b"\x1b[A",
-                            (false, true) => b"\x1bOB",
-                            (false, false) => b"\x1b[B",
-                        };
-                        for _ in 0..steps.abs() * 3 {
-                            self.write(key);
-                        }
-                    } else {
-                        self.term
-                            .lock()
-                            .unwrap()
-                            .scroll_display(Scroll::Delta(steps * 3));
-                    }
+                    let pos = ui.input(|i| i.pointer.hover_pos()).unwrap_or(rect.min);
+                    self.scroll(steps, 3, report, self.cell_at(rect, cell, pos));
                 }
                 Event::PointerButton {
                     pos,
@@ -1185,9 +1291,7 @@ impl Terminal {
                     }
                 }
                 // Alt+key is sent as ESC+key from the Key event; Ctrl+Alt is AltGr on Windows.
-                Event::Text(text) if !(mods.alt && !mods.ctrl) => {
-                    self.input(Input::Bytes(text.into_bytes()));
-                }
+                Event::Text(text) if !(mods.alt && !mods.ctrl) => self.type_text(&text),
                 Event::Key {
                     key,
                     pressed: true,
@@ -1464,13 +1568,39 @@ fn read_clipboard() -> Option<String> {
     None
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(target_os = "android")]
+fn read_clipboard() -> Option<String> {
+    crate::android::clipboard()
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 fn read_clipboard() -> Option<String> {
     arboard::Clipboard::new()
         .ok()?
         .get_text()
         .ok()
         .filter(|t| !t.is_empty())
+}
+
+/// The bytes for typing `text` with Ctrl or Alt held for its first character.
+fn with_modifiers(text: &str, held: Modifiers) -> Vec<u8> {
+    let mut chars = text.chars();
+    let Some(first) = chars.next().filter(|_| held.any()) else {
+        return text.as_bytes().to_vec();
+    };
+    let mut out = Vec::new();
+    if held.alt {
+        out.push(0x1b);
+    }
+    match first {
+        '@'..='~' if held.ctrl => out.push(first as u8 & 0x1f),
+        ' ' if held.ctrl => out.push(0),
+        '?' if held.ctrl => out.push(0x7f),
+        '/' if held.ctrl => out.push(0x1f),
+        c => out.extend(c.to_string().into_bytes()),
+    }
+    out.extend(chars.as_str().bytes());
+    out
 }
 
 /// xterm modifier parameter: 1 + shift + 2*alt + 4*ctrl.
@@ -1709,6 +1839,7 @@ mod tests {
     /// Drive a real terminal (running `cat`) through egui with input-method
     /// events, as egui-winit would deliver them.
     #[cfg(unix)]
+    #[cfg(not(lite))]
     #[test]
     fn input_method() {
         let ctx = egui::Context::default();
@@ -1759,6 +1890,17 @@ mod tests {
         // With the IME off nothing is requested from the platform.
         let out = frame(vec![], false, &mut term);
         assert!(out.platform_output.ime.is_none());
+    }
+
+    #[test]
+    fn held_modifiers() {
+        let ctrl = Modifiers::CTRL;
+        assert_eq!(with_modifiers("c", ctrl), b"\x03");
+        assert_eq!(with_modifiers("C", ctrl), b"\x03");
+        assert_eq!(with_modifiers("[", ctrl), b"\x1b");
+        assert_eq!(with_modifiers("1", ctrl), b"1");
+        assert_eq!(with_modifiers("bc", Modifiers::ALT), b"\x1bbc");
+        assert_eq!(with_modifiers("é", Modifiers::NONE), "é".as_bytes());
     }
 
     #[test]

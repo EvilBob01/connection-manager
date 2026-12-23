@@ -15,9 +15,13 @@ use crate::shortcuts::Command;
 use crate::terminal::Terminal;
 use crate::tunnel::{Status as TunnelStatus, Tunnel, TunnelKind, TunnelManager};
 
-/// True in the browser build, which has SSH and Telnet only (no local
-/// programs, serial ports, SFTP or tunnels).
+/// True in the browser and Android builds, which have only the built-in SSH
+/// and Telnet clients (no local programs, serial ports, SFTP or tunnels).
+pub(crate) const LITE: bool = cfg!(lite);
+/// True in the browser build, whose connections go through the relay.
 pub(crate) const WEB: bool = cfg!(target_arch = "wasm32");
+/// True in the Android build: one screen at a time, sized for fingers.
+pub(crate) const MOBILE: bool = cfg!(mobile);
 
 pub struct Tab {
     id: u64,
@@ -131,8 +135,10 @@ pub struct App {
     /// notion of the focused pane can be unset (e.g. tabs added to an empty layout).
     last_focused_tab: Option<u64>,
     status: Option<(String, bool)>,
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(lite)]
     keys_window: Option<keys::KeysWindow>,
+    #[cfg(target_os = "android")]
+    keyboard_shown: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -169,8 +175,10 @@ impl App {
             tunnels: TunnelManager::default(),
             last_focused_tab: None,
             status: None,
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(lite)]
             keys_window: None,
+            #[cfg(target_os = "android")]
+            keyboard_shown: false,
         };
         // With a master password, tunnels wait for the unlock dialog so
         // they start with their saved passwords.
@@ -401,7 +409,7 @@ impl App {
     }
 
     /// Start a session's program, device or built-in client (desktop).
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(lite))]
     fn launch(
         &mut self,
         ctx: &egui::Context,
@@ -447,9 +455,9 @@ impl App {
     /// Start a session. Terminal protocols return a tab; RDP/VNC launch an
     /// external client and return None.
     fn connect(&mut self, ctx: &egui::Context, session: Session) -> Option<Tab> {
-        #[cfg(target_arch = "wasm32")]
-        let result = crate::web::open(ctx, &session, &self.store).map(Some);
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(lite)]
+        let result = crate::remote::open(ctx, &session, &self.store).map(Some);
+        #[cfg(not(lite))]
         let result = self.launch(ctx, &session);
         let settings = &self.store.settings;
         match result {
@@ -511,6 +519,8 @@ impl App {
                 Action::Open(session) => {
                     if let Some(tab) = self.connect(ctx, session) {
                         self.dock.push_to_focused_leaf(tab);
+                        #[cfg(mobile)]
+                        self.show_terminals();
                     }
                 }
                 Action::Split(session, path, dir) => {
@@ -552,7 +562,7 @@ impl App {
                     });
                 }
                 Action::ManageKeys => {
-                    #[cfg(target_arch = "wasm32")]
+                    #[cfg(lite)]
                     {
                         self.keys_window = Some(Default::default());
                     }
@@ -579,8 +589,10 @@ impl App {
 
 mod dialogs;
 pub(crate) mod icons;
-#[cfg(target_arch = "wasm32")]
+#[cfg(lite)]
 mod keys;
+#[cfg(mobile)]
+mod mobile;
 mod sidebar;
 mod tabs;
 mod theme;
@@ -588,30 +600,10 @@ mod toolbar;
 
 use tabs::Viewer;
 
-impl eframe::App for App {
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
-        let ctx = &ctx;
-        // Shortcuts go first so the terminal never sees their keys.
-        if self.modal.is_none() {
-            for (cmd, sc) in crate::shortcuts::bindings(&self.store.settings.shortcuts) {
-                if ctx.input_mut(|i| i.consume_shortcut(&sc)) {
-                    self.command(ctx, cmd);
-                }
-            }
-        }
-        self.run_actions(ctx);
-        self.tunnels.poll();
-        if self.tunnels.running_count() > 0 {
-            ctx.request_repaint_after(std::time::Duration::from_millis(500));
-        }
-        // Drop browsers whose terminal tab has been closed.
-        if !self.browsers.is_empty() {
-            let live: std::collections::HashSet<u64> =
-                self.dock.iter_all_tabs().map(|(_, t)| t.id).collect();
-            self.browsers.retain(|id, _| live.contains(id));
-        }
-
+impl App {
+    /// Toolbar, sidebar, status bar and the terminals.
+    #[cfg_attr(mobile, allow(dead_code))]
+    fn desktop_ui(&mut self, ui: &mut Ui) {
         egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui));
         if self.multiexec {
             egui::Panel::top("multiexec").show(ui, |ui| self.multiexec_bar(ui));
@@ -682,29 +674,102 @@ impl eframe::App for App {
                 self.welcome(ui);
                 return;
             }
-            let mut style = Style::from_egui(ui.style().as_ref());
-            style.tab_bar.fill_tab_bar = true;
-            let mut viewer = Viewer {
-                settings: &self.store.settings,
-                actions: &mut self.actions,
-                modal: &mut self.modal,
-                multiexec: self.multiexec,
-                snippets: &self.store.snippets,
-                focused_tab: &mut self.last_focused_tab,
-            };
-            DockArea::new(&mut self.dock)
-                .style(style)
-                .show_leaf_collapse_buttons(false)
-                .show_leaf_close_all_buttons(false)
-                .show_inside(ui, &mut viewer);
+            self.terminals(ui);
         });
+    }
+
+    /// Show or hide the keyboard to match what has focus, and pass copied
+    /// text on; egui does neither on Android.
+    #[cfg(target_os = "android")]
+    fn sync_with_android(&mut self, ctx: &egui::Context) {
+        let (field, copied) = ctx.output(|o| {
+            let copied = o.commands.iter().rev().find_map(|c| match c {
+                egui::OutputCommand::CopyText(t) => Some(t.clone()),
+                _ => None,
+            });
+            (o.ime.as_ref().map(|i| i.rect), copied)
+        });
+        if let Some(text) = copied {
+            crate::android::set_clipboard(&text);
+        }
+        // Tapping the field again brings back a keyboard that was closed.
+        let tapped = field.is_some_and(|r| {
+            ctx.input(|i| {
+                i.pointer.any_click() && i.pointer.interact_pos().is_some_and(|p| r.contains(p))
+            })
+        });
+        let wanted = field.is_some();
+        if wanted != self.keyboard_shown || tapped {
+            self.keyboard_shown = wanted;
+            crate::android::show_keyboard(wanted);
+        }
+    }
+
+    /// The terminal tabs.
+    fn terminals(&mut self, ui: &mut Ui) {
+        let mut style = Style::from_egui(ui.style().as_ref());
+        style.tab_bar.fill_tab_bar = true;
+        let mut viewer = Viewer {
+            settings: &self.store.settings,
+            actions: &mut self.actions,
+            modal: &mut self.modal,
+            multiexec: self.multiexec,
+            snippets: &self.store.snippets,
+            focused_tab: &mut self.last_focused_tab,
+        };
+        DockArea::new(&mut self.dock)
+            .style(style)
+            .show_leaf_collapse_buttons(false)
+            .show_leaf_close_all_buttons(false)
+            .show_inside(ui, &mut viewer);
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let ctx = &ctx;
+        // Shortcuts go first so the terminal never sees their keys.
+        if self.modal.is_none() {
+            for (cmd, sc) in crate::shortcuts::bindings(&self.store.settings.shortcuts) {
+                if ctx.input_mut(|i| i.consume_shortcut(&sc)) {
+                    self.command(ctx, cmd);
+                }
+            }
+        }
+        self.run_actions(ctx);
+        self.tunnels.poll();
+        if self.tunnels.running_count() > 0 {
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+        }
+        // Drop browsers whose terminal tab has been closed.
+        if !self.browsers.is_empty() {
+            let live: std::collections::HashSet<u64> =
+                self.dock.iter_all_tabs().map(|(_, t)| t.id).collect();
+            self.browsers.retain(|id, _| live.contains(id));
+        }
+
+        #[cfg(mobile)]
+        self.mobile_ui(ui);
+        #[cfg(not(mobile))]
+        self.desktop_ui(ui);
         self.mirror_input();
 
         self.modal_ui(ctx);
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(lite)]
         self.keys_ui(ctx);
         if !self.actions.is_empty() {
             ctx.request_repaint();
+        }
+        #[cfg(target_os = "android")]
+        self.sync_with_android(ctx);
+    }
+
+    #[cfg(target_os = "android")]
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        crate::android::feed_input(ctx, raw);
+        if crate::android::take_back() && self.go_back() {
+            crate::android::to_background();
         }
     }
 

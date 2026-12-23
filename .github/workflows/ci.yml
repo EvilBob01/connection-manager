@@ -26,6 +26,12 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       - run: cargo build --release --workspace
+      - name: Check that the .exe has its icon and details
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $d = (Get-Item target/release/connection-manager.exe).VersionInfo.FileDescription
+          if ($d -ne 'Connection Manager') { throw "no resources in the .exe (description: '$d')" }
       - uses: actions/upload-artifact@v4
         with:
           name: connection-manager-${{ runner.os }}
@@ -75,11 +81,33 @@ jobs:
           name: connection-manager-web
           path: web/dist
 
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      # The phone layout and its SSH client, in the form that runs on a desktop.
+      - run: cargo clippy --all-targets --features mobile -- -D warnings
+      - run: cargo test --features mobile
+      # Signed with a throwaway key: for trying out, not for updates.
+      - run: ./android/build.sh connection-manager-test.apk
+        env:
+          CM_DEBUG: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: connection-manager-android-test
+          path: connection-manager-test.apk
+
   # Publishes only when Cargo.toml has a version that is not tagged yet.
   release:
-    needs: [build, web]
+    needs: [build, web, android]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     concurrency: release
     permissions:
       contents: write
     uses: ./.github/workflows/release.yml
+    secrets: inherit

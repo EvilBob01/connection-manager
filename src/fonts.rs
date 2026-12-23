@@ -23,7 +23,10 @@ fn fallback_candidates() -> Vec<PathBuf> {
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
             "/usr/share/fonts/TTF/DejaVuSans.ttf",
             "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+            "/system/fonts/DroidSansMono.ttf",
+            "/system/fonts/NotoSansSymbols-Regular-Subsetted.ttf",
             // CJK
+            "/system/fonts/NotoSansCJK-Regular.ttc",
             "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
             "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
             "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",

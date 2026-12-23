@@ -13,35 +13,16 @@ impl App {
                         save: true,
                     });
                 }
-                if !WEB && ui.button("Local shell").clicked() {
+                if !LITE && ui.button("Local shell").clicked() {
                     self.actions
                         .push(Action::Open(Session::new(Protocol::Local)));
                 }
                 ui.separator();
-                if !WEB {
+                if !LITE {
                     ui.menu_button("Import sessions", |ui| self.import_menu(ui));
                 }
-                let label = if self.store.has_master_password() {
-                    "Master password…"
-                } else {
-                    "Set master password…"
-                };
-                if ui.button(label).clicked() {
-                    self.modal = Some(if self.store.is_locked() {
-                        Modal::Unlock {
-                            password: String::new(),
-                            error: None,
-                        }
-                    } else {
-                        Modal::MasterPassword {
-                            new: String::new(),
-                            repeat: String::new(),
-                            error: None,
-                        }
-                    });
-                    ui.close();
-                }
-                if !WEB && ui.button("Open log folder").clicked() {
+                self.master_password_button(ui);
+                if !LITE && ui.button("Open log folder").clicked() {
                     let dir = self.store.settings.log_dir();
                     if let Err(e) = std::fs::create_dir_all(&dir)
                         .map_err(anyhow::Error::from)
@@ -51,10 +32,10 @@ impl App {
                     }
                     ui.close();
                 }
-                if !WEB {
+                if !LITE {
                     ui.separator();
                 }
-                if !WEB && ui.button("Quit").clicked() {
+                if !LITE && ui.button("Quit").clicked() {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
@@ -91,7 +72,7 @@ impl App {
                     save: true,
                 });
             }
-            if !WEB
+            if !LITE
                 && icons::tool(ui, icons::SHELL, "Shell", false)
                     .on_hover_text("Open a local terminal")
                     .clicked()
@@ -99,7 +80,7 @@ impl App {
                 self.actions
                     .push(Action::Open(Session::new(Protocol::Local)));
             }
-            if !WEB
+            if !LITE
                 && icons::tool(ui, icons::SERIAL, "Serial", false)
                     .on_hover_text("Open a serial port")
                     .clicked()
@@ -111,7 +92,7 @@ impl App {
                 });
             }
             let sftp_open = self.show_sidebar && self.sidebar_tab == SidebarTab::Sftp;
-            if !WEB
+            if !LITE
                 && icons::tool(ui, icons::SFTP, "SFTP", sftp_open)
                     .on_hover_text("Browse files of the current SSH tab")
                     .clicked()
@@ -120,7 +101,7 @@ impl App {
                 self.sidebar_tab = SidebarTab::Sftp;
             }
             let tunnels_open = self.show_sidebar && self.sidebar_tab == SidebarTab::Tunnels;
-            if !WEB
+            if !LITE
                 && icons::tool(ui, icons::TUNNELS, "Tunnels", tunnels_open)
                     .on_hover_text("SSH tunnel manager")
                     .clicked()
@@ -169,16 +150,26 @@ impl App {
             }
             ui.separator();
             ui.spacing_mut().item_spacing.x = 6.0;
+            self.quick_connect(ui);
+        });
+    }
+
+    pub(super) fn quick_connect(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
             ui.add(icons::image(icons::CONNECT, 18.0));
             let resp = ui.add(
                 egui::TextEdit::singleline(&mut self.quick)
                     .id(egui::Id::new("quick_connect"))
-                    .hint_text(if WEB {
+                    .hint_text(if LITE {
                         "user@host:port   telnet://host"
                     } else {
                         "user@host:port   mosh://host   telnet://host   rdp://host"
                     })
-                    .desired_width(280.0),
+                    .desired_width(if MOBILE {
+                        ui.available_width() - 110.0
+                    } else {
+                        280.0
+                    }),
             );
             let go = ui.add(icons::button(icons::CONNECT, "Connect")).clicked()
                 || (resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
@@ -192,6 +183,29 @@ impl App {
                 }
             }
         });
+    }
+
+    pub(super) fn master_password_button(&mut self, ui: &mut Ui) {
+        let label = if self.store.has_master_password() {
+            "Master password…"
+        } else {
+            "Set master password…"
+        };
+        if ui.button(label).clicked() {
+            self.modal = Some(if self.store.is_locked() {
+                Modal::Unlock {
+                    password: String::new(),
+                    error: None,
+                }
+            } else {
+                Modal::MasterPassword {
+                    new: String::new(),
+                    repeat: String::new(),
+                    error: None,
+                }
+            });
+            ui.close();
+        }
     }
 
     /// Bar shown while multi-exec is on: who is in the group, plus a command
@@ -258,7 +272,7 @@ impl App {
 
     /// Entries for the Import menus.
     pub(super) fn import_menu(&mut self, ui: &mut Ui) {
-        if cfg!(target_arch = "wasm32") {
+        if cfg!(lite) {
             ui.label("Importing files is not available in the browser version yet.");
             return;
         }
@@ -288,7 +302,7 @@ impl App {
     }
 
     pub(super) fn import_from(&mut self, source: ImportSource) {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(lite))]
         let pick = |title: &str, name: &str, ext: &[&str]| {
             rfd::FileDialog::new()
                 .set_title(title)
@@ -296,7 +310,7 @@ impl App {
                 .add_filter("All files", &["*"])
                 .pick_file()
         };
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(lite)]
         let pick = |_: &str, _: &str, _: &[&str]| None::<std::path::PathBuf>;
         let result = match source {
             ImportSource::Gcm => match gcm_import::default_path().filter(|p| p.exists()) {
