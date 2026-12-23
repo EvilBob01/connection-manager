@@ -68,6 +68,8 @@ enum Action {
     Delete(u64),
     /// Type text into a tab (None: the focused one), e.g. a snippet.
     SendText(Option<u64>, String),
+    /// Browser version: open the window with the saved SSH keys.
+    ManageKeys,
 }
 
 enum Modal {
@@ -129,6 +131,8 @@ pub struct App {
     /// notion of the focused pane can be unset (e.g. tabs added to an empty layout).
     last_focused_tab: Option<u64>,
     status: Option<(String, bool)>,
+    #[cfg(target_arch = "wasm32")]
+    keys_window: Option<keys::KeysWindow>,
 }
 
 #[derive(Clone, Copy)]
@@ -165,6 +169,8 @@ impl App {
             tunnels: TunnelManager::default(),
             last_focused_tab: None,
             status: None,
+            #[cfg(target_arch = "wasm32")]
+            keys_window: None,
         };
         // With a master password, tunnels wait for the unlock dialog so
         // they start with their saved passwords.
@@ -442,7 +448,7 @@ impl App {
     /// external client and return None.
     fn connect(&mut self, ctx: &egui::Context, session: Session) -> Option<Tab> {
         #[cfg(target_arch = "wasm32")]
-        let result = crate::web::open(ctx, &session, &self.store.settings).map(Some);
+        let result = crate::web::open(ctx, &session, &self.store).map(Some);
         #[cfg(not(target_arch = "wasm32"))]
         let result = self.launch(ctx, &session);
         let settings = &self.store.settings;
@@ -545,6 +551,12 @@ impl App {
                         save: true,
                     });
                 }
+                Action::ManageKeys => {
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        self.keys_window = Some(Default::default());
+                    }
+                }
                 Action::Delete(id) => self.modal = Some(Modal::ConfirmDelete(id)),
                 Action::SendText(target, text) => {
                     let id = target.or_else(|| self.focused_tab_id());
@@ -567,6 +579,8 @@ impl App {
 
 mod dialogs;
 pub(crate) mod icons;
+#[cfg(target_arch = "wasm32")]
+mod keys;
 mod sidebar;
 mod tabs;
 mod theme;
@@ -687,6 +701,8 @@ impl eframe::App for App {
         self.mirror_input();
 
         self.modal_ui(ctx);
+        #[cfg(target_arch = "wasm32")]
+        self.keys_ui(ctx);
         if !self.actions.is_empty() {
             ctx.request_repaint();
         }

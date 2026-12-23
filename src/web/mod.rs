@@ -4,6 +4,7 @@
 //! done here in the page by russh, so the relay never sees what is typed or
 //! shown: it carries the encrypted stream. Telnet is not encrypted anyway.
 
+pub mod keys;
 mod ssh;
 mod ws;
 
@@ -12,7 +13,7 @@ use eframe::egui;
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::{FutureExt as _, StreamExt as _};
 
-use crate::config::{Protocol, Session, Settings};
+use crate::config::{Protocol, Session, Settings, Store};
 use crate::launch::Autofill;
 use crate::terminal::{Feeder, Remote, Terminal};
 
@@ -29,7 +30,8 @@ pub fn show_fatal(message: &str) {
 }
 
 /// Start a terminal session; its connection runs as a task on the page.
-pub fn open(ctx: &egui::Context, session: &Session, settings: &Settings) -> Result<Terminal> {
+pub fn open(ctx: &egui::Context, session: &Session, store: &Store) -> Result<Terminal> {
+    let settings = &store.settings;
     crate::launch::check_target(session)?;
     if session.host.trim().is_empty() {
         return Err(anyhow!("no host given"));
@@ -39,8 +41,12 @@ pub fn open(ctx: &egui::Context, session: &Session, settings: &Settings) -> Resu
         Protocol::Ssh => {
             let (term, feeder, input) =
                 Terminal::remote(ctx, Autofill::default(), settings.scrollback);
+            let keys = ssh::Keys {
+                saved: store.ssh_keys.clone(),
+                locked: store.is_locked(),
+            };
             let session = session.clone();
-            wasm_bindgen_futures::spawn_local(ssh::run(session, url, feeder, input));
+            wasm_bindgen_futures::spawn_local(ssh::run(session, keys, url, feeder, input));
             Ok(term)
         }
         Protocol::Telnet => {

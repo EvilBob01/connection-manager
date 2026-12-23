@@ -3,8 +3,9 @@
 //! Host keys are checked the way `ssh -o StrictHostKeyChecking=accept-new`
 //! does: the first key seen for a host and port is remembered (in the
 //! browser's storage), and a different key later stops the connection.
-//! Logging in supports passwords and keyboard-interactive prompts, typed into
-//! the terminal; the saved password is tried first.
+//! Logging in tries the session's private key (or, if none is chosen, the
+//! saved ones), then the saved password, then keyboard-interactive prompts
+//! and passwords typed into the terminal.
 
 use std::sync::{Arc, Mutex};
 
@@ -12,11 +13,11 @@ use futures::channel::mpsc::UnboundedReceiver;
 use futures::{FutureExt as _, StreamExt as _};
 use russh::client::{self, AuthResult, KeyboardInteractiveAuthResponse};
 use russh::keys::HashAlg;
-use russh::keys::PublicKeyOrCertificate;
+use russh::keys::{PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use russh::{ChannelMsg, Disconnect, MethodKind, MethodSet};
 
-use super::{DIM, RED, RESET, read_line, ws};
-use crate::config::Session;
+use super::{DIM, RED, RESET, keys, read_line, ws};
+use crate::config::{Session, SshKey};
 use crate::terminal::{Feeder, Remote};
 
 const KNOWN_HOST_PREFIX: &str = "connection-manager:known-host:";
@@ -80,14 +81,26 @@ impl client::Handler for Client {
     }
 }
 
+/// The private keys saved in this browser.
+pub struct Keys {
+    pub saved: Vec<SshKey>,
+    /// The master password has not been entered, so their contents are missing.
+    pub locked: bool,
+}
+
+/// Servers drop the connection after a few refused logins (OpenSSH: 6), so
+/// with no key chosen only this many are tried.
+const MAX_AUTO_KEYS: usize = 3;
+
 /// Connect, log in and run a shell until either side closes.
 pub async fn run(
     session: Session,
+    keys: Keys,
     url: String,
     mut feeder: Feeder,
     mut input: UnboundedReceiver<Remote>,
 ) {
-    if let Err(e) = session_loop(&session, &url, &mut feeder, &mut input).await {
+    if let Err(e) = session_loop(&session, &keys, &url, &mut feeder, &mut input).await {
         feeder.message(&format!("{RED}{e}{RESET}"));
     }
     feeder.finish();
@@ -95,6 +108,7 @@ pub async fn run(
 
 async fn session_loop(
     session: &Session,
+    keys: &Keys,
     url: &str,
     feeder: &mut Feeder,
     input: &mut UnboundedReceiver<Remote>,
@@ -142,16 +156,7 @@ async fn session_loop(
         session.user.trim().to_string()
     };
 
-    login(
-        &mut handle,
-        &user,
-        host,
-        &session.password,
-        feeder,
-        input,
-        &mut size,
-    )
-    .await?;
+    login(&mut handle, &user, session, keys, feeder, input, &mut size).await?;
 
     let channel = handle
         .channel_open_session()
@@ -211,24 +216,34 @@ async fn session_loop(
     Ok(())
 }
 
-/// Log in: the saved password if there is one, then whatever the server
-/// offers that can be typed (keyboard-interactive, password), three tries.
+/// Log in: keys, then the saved password if there is one, then whatever the
+/// server offers that can be typed (keyboard-interactive, password), three tries.
 async fn login(
     handle: &mut client::Handle<Client>,
     user: &str,
-    host: &str,
-    saved_password: &str,
+    session: &Session,
+    keys: &Keys,
     feeder: &mut Feeder,
     input: &mut UnboundedReceiver<Remote>,
     size: &mut (u16, u16),
 ) -> Result<(), String> {
     let err = |e: russh::Error| format!("Login failed: {e}");
+    let (host, saved_password) = (session.host.trim(), session.password.as_str());
     let mut methods = match handle.authenticate_none(user).await.map_err(err)? {
         AuthResult::Success => return Ok(()),
         AuthResult::Failure {
             remaining_methods, ..
         } => remaining_methods,
     };
+    if methods.contains(&MethodKind::PublicKey) {
+        match key_login(handle, user, session, keys, &methods, feeder, input, size).await? {
+            Some(AuthResult::Success) => return Ok(()),
+            Some(AuthResult::Failure {
+                remaining_methods, ..
+            }) => methods = remaining_methods,
+            None => {}
+        }
+    }
     if !saved_password.is_empty() && methods.contains(&MethodKind::Password) {
         match handle
             .authenticate_password(user, saved_password)
@@ -284,6 +299,123 @@ async fn login(
         }
     }
     Err("Too many failed logins.".into())
+}
+
+/// Try the session's key, or the saved ones if it has none. None if there
+/// was nothing to try; otherwise the server's last answer.
+#[allow(clippy::too_many_arguments)]
+async fn key_login(
+    handle: &mut client::Handle<Client>,
+    user: &str,
+    session: &Session,
+    keys: &Keys,
+    methods: &MethodSet,
+    feeder: &mut Feeder,
+    input: &mut UnboundedReceiver<Remote>,
+    size: &mut (u16, u16),
+) -> Result<Option<AuthResult>, String> {
+    let err = |e: russh::Error| format!("Login failed: {e}");
+    let chosen = session.private_key.trim();
+    if keys.locked && !keys.saved.is_empty() {
+        feeder.message(&format!(
+            "{DIM}The saved keys are locked; enter the master password to use them.{RESET}"
+        ));
+        return Ok(None);
+    }
+    let candidates: Vec<&SshKey> = if chosen.is_empty() {
+        // Ask for passphrases unprompted only if there is no other way in.
+        let can_type = methods.contains(&MethodKind::Password)
+            || methods.contains(&MethodKind::KeyboardInteractive);
+        keys.saved
+            .iter()
+            .filter(|k| !can_type || !keys::is_encrypted(&k.text))
+            .take(MAX_AUTO_KEYS)
+            .collect()
+    } else {
+        let found: Vec<_> = keys.saved.iter().filter(|k| k.name == chosen).collect();
+        if found.is_empty() {
+            feeder.message(&format!(
+                "{DIM}The key {chosen} is not saved in this browser; add it under \
+                 Settings > SSH keys.{RESET}"
+            ));
+        }
+        found
+    };
+
+    let mut last = None;
+    for k in candidates {
+        let Some(key) = open_key(k, feeder, input, size).await? else {
+            continue;
+        };
+        let key = Arc::new(key);
+        // RSA keys can sign with several hashes. Servers that do not say
+        // which they take get the current one, then the old SHA-1.
+        let hashes = if key.algorithm().is_rsa() {
+            match handle.best_supported_rsa_hash().await.map_err(err)? {
+                Some(hash) => vec![hash],
+                None => vec![Some(HashAlg::Sha512), None],
+            }
+        } else {
+            vec![None]
+        };
+        for hash in hashes {
+            let result = handle
+                .authenticate_publickey(user, PrivateKeyWithHashAlg::new(key.clone(), hash))
+                .await
+                .map_err(err)?;
+            let done = match &result {
+                AuthResult::Success => true,
+                // Accepted, but the server wants a password too.
+                AuthResult::Failure {
+                    partial_success, ..
+                } => *partial_success,
+            };
+            last = Some(result);
+            if done {
+                feeder.message(&format!("{DIM}Key {} accepted.{RESET}", k.name));
+                return Ok(last);
+            }
+        }
+        feeder.message(&format!(
+            "{DIM}The server did not accept the key {}.{RESET}",
+            k.name
+        ));
+    }
+    Ok(last)
+}
+
+/// Read a saved key, asking for its passphrase if it has one. None to go on
+/// without it: Enter on an empty line, three wrong ones or a damaged key.
+async fn open_key(
+    k: &SshKey,
+    feeder: &mut Feeder,
+    input: &mut UnboundedReceiver<Remote>,
+    size: &mut (u16, u16),
+) -> Result<Option<russh::keys::PrivateKey>, String> {
+    if !keys::is_encrypted(&k.text) {
+        return Ok(keys::load(&k.text, None)
+            .inspect_err(|e| {
+                feeder.message(&format!("{RED}Cannot read the key {}: {e}{RESET}", k.name));
+            })
+            .ok());
+    }
+    let prompt = format!("Passphrase for key {}: ", k.name);
+    for _ in 0..3 {
+        let Some(pass) = read_line(feeder, input, &prompt, false, size).await else {
+            return Err("Cancelled.".into());
+        };
+        if pass.is_empty() {
+            return Ok(None);
+        }
+        match keys::load(&k.text, Some(&pass)) {
+            Ok(key) => return Ok(Some(key)),
+            Err(e) => {
+                log::info!("key {}: {e}", k.name);
+                feeder.message("Wrong passphrase, or the key is damaged.");
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// Answer the server's questions. The flag says whether it asked any.
@@ -343,8 +475,12 @@ async fn keyboard_interactive(
 fn unsupported(methods: &MethodSet) -> String {
     let names: Vec<&str> = methods.iter().map(<&str>::from).collect();
     format!(
-        "The server only accepts: {}. The browser version can log in with passwords \
-         and keyboard-interactive prompts; key logins are not supported yet.",
-        names.join(", ")
+        "Not logged in. The server only accepts: {}.{}",
+        names.join(", "),
+        if methods.contains(&MethodKind::PublicKey) {
+            " Add a private key it knows under Settings > SSH keys."
+        } else {
+            ""
+        }
     )
 }

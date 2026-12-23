@@ -473,6 +473,34 @@ struct FileFormat {
     tunnels: Vec<crate::tunnel::Tunnel>,
     #[serde(default, rename = "snippet")]
     snippets: Vec<Snippet>,
+    #[serde(default, rename = "ssh_key", skip_serializing_if = "Vec::is_empty")]
+    ssh_keys: Vec<SshKey>,
+}
+
+/// Browser version: a private key added by the user, which has no file to
+/// point to. Sessions refer to it by name in `private_key`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct SshKey {
+    pub name: String,
+    /// For display, e.g. "ssh-ed25519, passphrase".
+    pub kind: String,
+    /// The key file as it was added (so still under its passphrase, if any).
+    #[serde(skip)]
+    pub text: String,
+    text_enc: String,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl SshKey {
+    pub fn new(name: String, kind: String, text: String) -> Self {
+        Self {
+            name,
+            kind,
+            text,
+            text_enc: String::new(),
+        }
+    }
 }
 
 /// A saved piece of text to type into terminals (MobaXterm's macros).
@@ -514,6 +542,7 @@ pub struct Store {
     pub sessions: Vec<Session>,
     pub tunnels: Vec<crate::tunnel::Tunnel>,
     pub snippets: Vec<Snippet>,
+    pub ssh_keys: Vec<SshKey>,
     path: PathBuf,
     key_path: PathBuf,
     /// None while a master password has not been entered yet.
@@ -687,6 +716,7 @@ impl Store {
             sessions: file.sessions,
             tunnels: file.tunnels,
             snippets: file.snippets,
+            ssh_keys: file.ssh_keys,
             path,
             key_path,
             key,
@@ -711,6 +741,12 @@ impl Store {
                     String::new()
                 });
             }
+        }
+        for k in &mut self.ssh_keys {
+            k.text = decrypt(&key, &k.text_enc).unwrap_or_else(|e| {
+                log::warn!("cannot decrypt ssh key {}: {e}", k.name);
+                String::new()
+            });
         }
     }
 
@@ -791,12 +827,16 @@ impl Store {
                     encrypt(&key, &s.password)?
                 };
             }
+            for k in self.ssh_keys.iter_mut().filter(|k| !k.text.is_empty()) {
+                k.text_enc = encrypt(&key, &k.text)?;
+            }
         }
         let file = FileFormat {
             settings: self.settings.clone(),
             sessions: self.sessions.clone(),
             tunnels: self.tunnels.clone(),
             snippets: self.snippets.clone(),
+            ssh_keys: self.ssh_keys.clone(),
         };
         let text = toml::to_string_pretty(&file)?;
         // Write then rename so a crash never leaves a truncated config.
@@ -1068,24 +1108,34 @@ mod tests {
         s.host = "h".into();
         s.password = "pw1".into();
         store.upsert(s);
+        store.ssh_keys.push(SshKey::new(
+            "work".into(),
+            "ssh-ed25519".into(),
+            "KEY TEXT".into(),
+        ));
         store.save().unwrap();
+        let on_disk = fs::read_to_string(store.path()).unwrap();
+        assert!(on_disk.contains("work") && !on_disk.contains("KEY TEXT"));
         store.set_master_password(Some("correct horse")).unwrap();
 
         // A fresh start is locked: no passwords until unlocked.
         let mut again = Store::load(&dir).unwrap();
         assert!(again.has_master_password() && again.is_locked());
         assert_eq!(again.sessions[0].password, "");
+        assert_eq!(again.ssh_keys[0].text, "");
         // Saving while locked must not lose the stored password.
         again.settings.font_size = 15.0;
         again.save().unwrap();
         assert!(again.unlock("wrong").is_err());
         again.unlock("correct horse").unwrap();
         assert_eq!(again.sessions[0].password, "pw1");
+        assert_eq!(again.ssh_keys[0].text, "KEY TEXT");
 
         // Removing the master password leaves an unlocked store.
         again.set_master_password(None).unwrap();
         let plain = Store::load(&dir).unwrap();
         assert!(!plain.is_locked() && !plain.has_master_password());
+        assert_eq!(plain.ssh_keys[0].text, "KEY TEXT");
         assert_eq!(
             (
                 plain.sessions[0].password.as_str(),

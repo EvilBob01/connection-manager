@@ -51,12 +51,12 @@ env_logger = "0.11"
 
 # The browser build: SSH in Rust, carried over a WebSocket relay.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-russh = { version = "0.66", default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "key-ecdsa", "key-rsa", "hash-sha1"] }
+russh = { version = "0.66", default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
 tokio = { version = "1", default-features = false, features = ["io-util", "sync"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
-web-sys = { version = "0.3", features = ["BinaryType", "CloseEvent", "Document", "ErrorEvent", "HtmlCanvasElement", "Location", "MessageEvent", "Storage", "WebSocket", "Window"] }
+web-sys = { version = "0.3", features = ["BinaryType", "CloseEvent", "Blob", "Document", "ErrorEvent", "File", "FileList", "HtmlCanvasElement", "HtmlInputElement", "Location", "MessageEvent", "Storage", "WebSocket", "Window"] }
 getrandom02 = { package = "getrandom", version = "0.2", features = ["js"] }
 getrandom03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "wasmbind"] }

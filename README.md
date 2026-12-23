@@ -300,7 +300,11 @@ the page can change it, so only use a copy you trust.
 - Sessions and settings are kept in that browser's storage, separate from the desktop app's. Saved
   passwords are encrypted, but the key is stored beside them unless you set a master password.
 - A server's host key is remembered on the first connection; if it changes later, the connection stops.
-- Not available: key and agent logins, jump hosts and extra ssh options, SFTP, tunnels, X11, session logs,
+- **SSH keys**: add private keys under Settings > SSH keys, from a file or by pasting (OpenSSH, PEM or PuTTY
+  `.ppk`). They are kept like passwords, encrypted in the browser's storage; a key's passphrase is not saved
+  but asked for on each connection. Choose a key in the session, or leave it on *Automatic* to try the first
+  three saved keys (ones with a passphrase only if the server takes no passwords).
+- Not available: agent logins, jump hosts and extra ssh options, SFTP, tunnels, X11, session logs,
   file import, and the other session types.
 
 To build it, run `web/build.sh`. `cargo run -p connection-manager-relay --example test_sshd` starts a

@@ -2,17 +2,33 @@
 //! a real server: `cargo run -p connection-manager-relay --example test_sshd`.
 //!
 //! Listens on 127.0.0.1:2222 only. Any user name; the password is "test".
+//! Give an authorized_keys file as argument to accept those keys too, and
+//! `--keys-only` after it to refuse passwords.
 //! The "shell" echoes each line back, shows the terminal size, and ends on
 //! "exit".
 
 use std::sync::Arc;
 
-use russh::server::{Auth, Msg, Server as _, Session};
+use russh::keys::PublicKey;
+use russh::server::{Auth, Msg, Server as _, Session, VerifiedPublicKey};
 use russh::{Channel, ChannelId, MethodKind, MethodSet, Pty};
 
 #[tokio::main]
 async fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let authorized: Vec<PublicKey> = args.first().map_or(Vec::new(), |path| {
+        std::fs::read_to_string(path)
+            .expect("read authorized_keys")
+            .lines()
+            .map(|l| PublicKey::from_openssh(l).expect("a public key per line"))
+            .collect()
+    });
+    let mut methods = vec![MethodKind::PublicKey];
+    if !args.iter().any(|a| a == "--keys-only") {
+        methods.push(MethodKind::Password);
+    }
     let config = Arc::new(russh::server::Config {
+        methods: MethodSet::from(&methods[..]),
         auth_rejection_time: std::time::Duration::from_millis(300),
         auth_rejection_time_initial: Some(std::time::Duration::from_secs(0)),
         keys: vec![
@@ -25,16 +41,24 @@ async fn main() {
         .await
         .expect("bind 127.0.0.1:2222");
     eprintln!("test sshd on 127.0.0.1:2222 (password: test)");
-    Server.run_on_socket(config, &socket).await.unwrap();
+    Server {
+        authorized: Arc::new(authorized),
+    }
+    .run_on_socket(config, &socket)
+    .await
+    .unwrap();
 }
 
 #[derive(Clone)]
-struct Server;
+struct Server {
+    authorized: Arc<Vec<PublicKey>>,
+}
 
 impl russh::server::Server for Server {
     type Handler = Shell;
     fn new_client(&mut self, _: Option<std::net::SocketAddr>) -> Shell {
         Shell {
+            authorized: self.authorized.clone(),
             line: String::new(),
             size: (0, 0),
         }
@@ -42,6 +66,7 @@ impl russh::server::Server for Server {
 }
 
 struct Shell {
+    authorized: Arc<Vec<PublicKey>>,
     line: String,
     size: (u32, u32),
 }
@@ -54,6 +79,19 @@ impl Shell {
 
 impl russh::server::Handler for Shell {
     type Error = russh::Error;
+
+    async fn auth_publickey(
+        &mut self,
+        user: &str,
+        key: VerifiedPublicKey<'_>,
+    ) -> Result<Auth, Self::Error> {
+        let ok = self
+            .authorized
+            .iter()
+            .any(|a| a.key_data() == key.public_key.key_data());
+        eprintln!("key login: {user} {} accepted={ok}", key.algorithm);
+        Ok(if ok { Auth::Accept } else { Auth::reject() })
+    }
 
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
         eprintln!("login attempt: {user}");

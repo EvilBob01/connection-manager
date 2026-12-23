@@ -24,7 +24,16 @@ impl App {
                     .resizable(false)
                     .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                     .show(ctx, |ui| {
-                        session_form(ui, session, &self.store.folders(), self.store.is_locked());
+                        let keys: Vec<String> =
+                            self.store.ssh_keys.iter().map(|k| k.name.clone()).collect();
+                        session_form(
+                            ui,
+                            session,
+                            &self.store.folders(),
+                            self.store.is_locked(),
+                            &keys,
+                            &mut self.actions,
+                        );
                         ui.separator();
                         if *is_new {
                             ui.checkbox(save, "Save to session list");
@@ -65,7 +74,7 @@ impl App {
                     .resizable(false)
                     .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                     .show(ctx, |ui| {
-                        settings_form(ui, s);
+                        settings_form(ui, s, &mut self.actions);
                         ui.separator();
                         ui.horizontal(|ui| {
                             if ui.button("Save").clicked() {
@@ -504,7 +513,14 @@ fn confirm(
         });
 }
 
-fn session_form(ui: &mut Ui, s: &mut Session, folders: &[String], locked: bool) {
+fn session_form(
+    ui: &mut Ui,
+    s: &mut Session,
+    folders: &[String],
+    locked: bool,
+    keys: &[String],
+    actions: &mut Vec<Action>,
+) {
     egui::Grid::new("session_form")
         .num_columns(2)
         .spacing([12.0, 6.0])
@@ -697,10 +713,18 @@ fn session_form(ui: &mut Ui, s: &mut Session, folders: &[String], locked: bool) 
             }
             if s.protocol == Protocol::Ssh {
                 ui.label("Private key");
-                ui.add(
-                    egui::TextEdit::singleline(&mut s.private_key).hint_text("~/.ssh/id_ed25519"),
-                );
+                if WEB {
+                    key_choice(ui, &mut s.private_key, keys, actions);
+                } else {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut s.private_key)
+                            .hint_text("~/.ssh/id_ed25519"),
+                    );
+                }
                 ui.end_row();
+            }
+            // The rest of the ssh options are for the ssh program.
+            if s.protocol == Protocol::Ssh && !WEB {
                 ui.label("Options");
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut s.x11, "X11 forwarding");
@@ -730,7 +754,7 @@ fn session_form(ui: &mut Ui, s: &mut Session, folders: &[String], locked: bool) 
                 }
                 ui.end_row();
             }
-            if matches!(s.protocol, Protocol::Ssh | Protocol::Telnet) {
+            if !WEB && matches!(s.protocol, Protocol::Ssh | Protocol::Telnet) {
                 ui.label("Extra arguments");
                 let r = ui.text_edit_singleline(&mut s.extra_args);
                 if s.protocol == Protocol::Telnet {
@@ -754,14 +778,42 @@ fn session_form(ui: &mut Ui, s: &mut Session, folders: &[String], locked: bool) 
                     color_choice(ui, &mut s.bg_color, "Background", [0x1e, 0x1e, 0x1e]);
                 });
                 ui.end_row();
-                ui.label("Logging");
-                ui.checkbox(&mut s.log, "Save terminal output to a log file");
-                ui.end_row();
+                if !WEB {
+                    ui.label("Logging");
+                    ui.checkbox(&mut s.log, "Save terminal output to a log file");
+                    ui.end_row();
+                }
             }
             ui.label("Description");
             ui.text_edit_singleline(&mut s.description);
             ui.end_row();
         });
+}
+
+/// Browser version: pick one of the keys added under Settings > SSH keys.
+fn key_choice(ui: &mut Ui, chosen: &mut String, keys: &[String], actions: &mut Vec<Action>) {
+    const AUTO: &str = "Automatic";
+    ui.horizontal(|ui| {
+        let label = if chosen.is_empty() {
+            AUTO.to_string()
+        } else if keys.contains(chosen) {
+            chosen.clone()
+        } else {
+            format!("{chosen} (not in this browser)")
+        };
+        egui::ComboBox::from_id_salt("private_key")
+            .selected_text(label)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(chosen, String::new(), AUTO)
+                    .on_hover_text("Try the saved keys, then ask for a password");
+                for k in keys {
+                    ui.selectable_value(chosen, k.clone(), k);
+                }
+            });
+        if ui.button("SSH keys…").clicked() {
+            actions.push(Action::ManageKeys);
+        }
+    });
 }
 
 fn tunnel_form(ui: &mut Ui, t: &mut Tunnel, ssh_sessions: &[(u64, String)]) {
@@ -878,12 +930,12 @@ fn color_choice(ui: &mut Ui, value: &mut String, label: &str, default: [u8; 3]) 
     }
 }
 
-fn settings_form(ui: &mut Ui, s: &mut Settings) {
+fn settings_form(ui: &mut Ui, s: &mut Settings, actions: &mut Vec<Action>) {
     egui::ScrollArea::vertical()
         .max_height(ui.ctx().content_rect().height() * 0.7)
         .show(ui, |ui| {
             if cfg!(target_arch = "wasm32") {
-                web_settings_grid(ui, s);
+                web_settings_grid(ui, s, actions);
             } else {
                 settings_grid(ui, s);
             }
@@ -946,7 +998,7 @@ fn shortcuts_form(ui: &mut Ui, s: &mut Settings) {
 }
 
 /// The settings that mean something in the browser version.
-fn web_settings_grid(ui: &mut Ui, s: &mut Settings) {
+fn web_settings_grid(ui: &mut Ui, s: &mut Settings, actions: &mut Vec<Action>) {
     egui::Grid::new("web_settings_form")
         .num_columns(2)
         .spacing([12.0, 6.0])
@@ -988,6 +1040,11 @@ fn web_settings_grid(ui: &mut Ui, s: &mut Settings) {
                     .hint_text("only if the relay was started with --token")
                     .desired_width(320.0),
             );
+            ui.end_row();
+            ui.label("SSH keys");
+            if ui.button("Add or remove keys…").clicked() {
+                actions.push(Action::ManageKeys);
+            }
             ui.end_row();
             ui.label("Host keys");
             if ui
