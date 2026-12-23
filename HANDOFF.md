@@ -10,9 +10,7 @@ Check the state below against GitHub before relying on it, and update or delete 
 |---|---|
 | Linux and Windows desktop app | Released in 0.5.0 |
 | Browser version and its relay | Released in 0.5.0 (SSH with passwords and keys, Telnet) |
-| Android version | Works, **not merged or released**: branch `android`, draft [PR 1](https://github.com/EvilBob01/connection-manager/pull/1) into `main` |
-
-Work on Android happens on the `android` branch until that PR is merged.
+| Android version | In `main` since [PR 1](https://github.com/EvilBob01/connection-manager/pull/1), **not released yet** |
 
 ### Checked on a real phone (Android 13, arm64)
 
@@ -29,12 +27,11 @@ key file picker opens. All against the local test server described below.
 
 ## Next
 
-1. Owner's decision: merge PR 1.
-2. Owner's decision: a signing key for Android. Without the two repository secrets named in the README,
+1. Owner's decision: a signing key for Android. Without the two repository secrets named in the README,
    releases have no `.apk`. Whoever creates the key must keep a backup: if it is lost, installed apps can
    never be updated. The CI test build has a throwaway key, so it must be uninstalled (losing its
    sessions) before the first properly signed version is installed.
-3. Release, by raising the version (see below).
+2. Release, by raising the version (see below).
 
 Ideas, none of them promised: SFTP, tunnels, jump hosts and session import in the browser and Android
 versions; MobaXterm Telnet/serial/shell import, which needs a sample line from a real export.
