@@ -40,34 +40,36 @@ impl App {
             .order(egui::Order::Foreground)
             .open(&mut open)
             .show(ctx, |ui| {
-                if self.store.is_locked() {
-                    ui.label("The saved keys are locked: enter the master password first.");
-                    if ui.button("Unlock…").clicked() {
-                        self.modal = Some(Modal::Unlock {
-                            password: String::new(),
-                            error: None,
-                        });
-                        close = true;
+                dialogs::dialog_body(ui, |ui| {
+                    if self.store.is_locked() {
+                        ui.label("The saved keys are locked: enter the master password first.");
+                        if ui.button("Unlock…").clicked() {
+                            self.modal = Some(Modal::Unlock {
+                                password: String::new(),
+                                error: None,
+                            });
+                            close = true;
+                        }
+                        return;
                     }
-                    return;
-                }
-                self.key_list(ui, &mut w);
-                ui.separator();
-                self.add_key_form(ui, &mut w);
-                if !self.store.has_master_password() {
+                    self.key_list(ui, &mut w);
                     ui.separator();
-                    ui.label(
-                        RichText::new(if MOBILE {
-                            "Without a master password, anyone who gets into this app's \
+                    self.add_key_form(ui, &mut w);
+                    if !self.store.has_master_password() {
+                        ui.separator();
+                        ui.label(
+                            RichText::new(if MOBILE {
+                                "Without a master password, anyone who gets into this app's \
                                  storage can use keys that have no passphrase."
-                        } else {
-                            "Without a master password, anyone who can use this browser \
+                            } else {
+                                "Without a master password, anyone who can use this browser \
                                  profile can get at keys that have no passphrase."
-                        })
-                        .weak()
-                        .small(),
-                    );
-                }
+                            })
+                            .weak()
+                            .small(),
+                        );
+                    }
+                })
             });
         if open && !close {
             self.keys_window = Some(w);

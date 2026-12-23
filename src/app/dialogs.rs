@@ -8,17 +8,49 @@ pub(super) fn dialog(
     ctx: &egui::Context,
     title: impl Into<egui::WidgetText>,
 ) -> egui::Window<'static> {
-    let window = egui::Window::new(title).collapsible(false).resizable(false);
+    let window = egui::Window::new(title).collapsible(false);
     if MOBILE {
-        let room = ctx.content_rect().size() - egui::vec2(16.0, 64.0);
         window
+            .auto_sized()
             .anchor(egui::Align2::CENTER_TOP, [0.0, 4.0])
-            .max_width(room.x)
-            .max_height(room.y)
-            .vscroll(room.y < 620.0)
+            .max_width(ctx.content_rect().width() - 16.0)
     } else {
-        window.anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        window
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
     }
+}
+
+/// The contents of a [`dialog`]. On a phone they always scroll: a scroll area
+/// added only as the keyboard opens would give the fields new ids, and the
+/// tapped one would lose its focus.
+pub(super) fn dialog_body<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    if !MOBILE {
+        return add(ui);
+    }
+    let room = ui.ctx().content_rect().height() - 64.0;
+    egui::ScrollArea::vertical()
+        .max_height(room)
+        // Not the height the window had before the keyboard closed.
+        .min_scrolled_height(room)
+        .show(ui, |ui| {
+            let result = add(ui);
+            // The keyboard opened (or closed): keep the field in view.
+            let id = ui.id().with("room");
+            let before = ui.data_mut(|d| {
+                let before = d.get_temp::<f32>(id);
+                d.insert_temp(id, room);
+                before
+            });
+            if before.is_some_and(|b| b != room)
+                && let Some(field) = ui.memory(|m| m.focused())
+                && let Some(field) = ui.ctx().read_response(field)
+            {
+                ui.scroll_to_rect(field.rect, Some(egui::Align::Center));
+            }
+            result
+        })
+        .inner
 }
 
 impl App {
@@ -39,74 +71,79 @@ impl App {
                     "Edit session"
                 };
                 dialog(ctx, title).show(ctx, |ui| {
-                    let keys: Vec<String> =
-                        self.store.ssh_keys.iter().map(|k| k.name.clone()).collect();
-                    session_form(
-                        ui,
-                        session,
-                        &self.store.folders(),
-                        self.store.is_locked(),
-                        &keys,
-                        &mut self.actions,
-                    );
-                    ui.separator();
-                    if *is_new {
-                        ui.checkbox(save, "Save to session list");
-                    }
-                    ui.horizontal(|ui| {
-                        let valid =
-                            session.protocol == Protocol::Local || !session.host.trim().is_empty();
-                        let connect_label = if *save { "Save and connect" } else { "Connect" };
-                        if ui
-                            .add_enabled(valid, egui::Button::new(connect_label))
-                            .clicked()
-                        {
-                            session.host = session.host.trim().to_string();
-                            if *save {
+                    dialog_body(ui, |ui| {
+                        let keys: Vec<String> =
+                            self.store.ssh_keys.iter().map(|k| k.name.clone()).collect();
+                        session_form(
+                            ui,
+                            session,
+                            &self.store.folders(),
+                            self.store.is_locked(),
+                            &keys,
+                            &mut self.actions,
+                        );
+                        ui.separator();
+                        if *is_new {
+                            ui.checkbox(save, "Save to session list");
+                        }
+                        ui.horizontal(|ui| {
+                            let valid = session.protocol == Protocol::Local
+                                || !session.host.trim().is_empty();
+                            let connect_label = if *save { "Save and connect" } else { "Connect" };
+                            if ui
+                                .add_enabled(valid, egui::Button::new(connect_label))
+                                .clicked()
+                            {
+                                session.host = session.host.trim().to_string();
+                                if *save {
+                                    self.store.upsert(session.clone());
+                                    self.save();
+                                }
+                                self.actions.push(Action::Open(session.clone()));
+                                keep = false;
+                            }
+                            if *save && ui.add_enabled(valid, egui::Button::new("Save")).clicked() {
+                                session.host = session.host.trim().to_string();
                                 self.store.upsert(session.clone());
                                 self.save();
+                                keep = false;
                             }
-                            self.actions.push(Action::Open(session.clone()));
-                            keep = false;
-                        }
-                        if *save && ui.add_enabled(valid, egui::Button::new("Save")).clicked() {
-                            session.host = session.host.trim().to_string();
-                            self.store.upsert(session.clone());
-                            self.save();
-                            keep = false;
-                        }
-                        if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape))
-                        {
-                            keep = false;
-                        }
-                    });
+                            if ui.button("Cancel").clicked()
+                                || ui.input(|i| i.key_pressed(Key::Escape))
+                            {
+                                keep = false;
+                            }
+                        });
+                    })
                 });
             }
             Modal::Settings(s) => {
                 dialog(ctx, "Settings").show(ctx, |ui| {
-                    settings_form(ui, s, &mut self.actions);
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        if ui.button("Save").clicked() {
-                            super::theme::apply(ctx, s.dark_mode);
-                            if s.font_path != self.store.settings.font_path {
-                                crate::fonts::install(ctx, &s.font_path);
+                    dialog_body(ui, |ui| {
+                        settings_form(ui, s, &mut self.actions);
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            if ui.button("Save").clicked() {
+                                super::theme::apply(ctx, s.dark_mode);
+                                if s.font_path != self.store.settings.font_path {
+                                    crate::fonts::install(ctx, &s.font_path);
+                                }
+                                self.store.settings = s.clone();
+                                self.save();
+                                keep = false;
                             }
-                            self.store.settings = s.clone();
-                            self.save();
-                            keep = false;
-                        }
-                        if ui.button("Cancel").clicked() {
-                            keep = false;
-                        }
-                        if !MOBILE {
-                            ui.label(
-                                RichText::new(self.store.path().display().to_string())
-                                    .weak()
-                                    .small(),
-                            );
-                        }
-                    });
+                            if ui.button("Cancel").clicked() {
+                                keep = false;
+                            }
+                            if !MOBILE {
+                                ui.label(
+                                    RichText::new(self.store.path().display().to_string())
+                                        .weak()
+                                        .small(),
+                                );
+                            }
+                        });
+                    })
                 });
             }
             Modal::ConfirmClose(id) => {
@@ -147,50 +184,53 @@ impl App {
                     .count();
                 let dup = imported.sessions.len() - new;
                 dialog(ctx, "Import sessions").show(ctx, |ui| {
-                    ui.label(RichText::new(source.as_str()).weak().small());
-                    ui.label(format!("{new} new session(s) to import."));
-                    if dup > 0 {
-                        ui.label(format!(
-                            "{dup} already in your list will be left as they are."
-                        ));
-                    }
-                    if !imported.skipped.is_empty() {
-                        egui::CollapsingHeader::new(format!(
-                            "{} entr{} cannot be imported",
-                            imported.skipped.len(),
-                            if imported.skipped.len() == 1 {
-                                "y"
-                            } else {
-                                "ies"
+                    dialog_body(ui, |ui| {
+                        ui.label(RichText::new(source.as_str()).weak().small());
+                        ui.label(format!("{new} new session(s) to import."));
+                        if dup > 0 {
+                            ui.label(format!(
+                                "{dup} already in your list will be left as they are."
+                            ));
+                        }
+                        if !imported.skipped.is_empty() {
+                            egui::CollapsingHeader::new(format!(
+                                "{} entr{} cannot be imported",
+                                imported.skipped.len(),
+                                if imported.skipped.len() == 1 {
+                                    "y"
+                                } else {
+                                    "ies"
+                                }
+                            ))
+                            .show(ui, |ui| {
+                                egui::ScrollArea::vertical()
+                                    .max_height(160.0)
+                                    .show(ui, |ui| {
+                                        for why in &imported.skipped {
+                                            ui.label(RichText::new(why).small());
+                                        }
+                                    });
+                            });
+                        }
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(new > 0, egui::Button::new("Import"))
+                                .clicked()
+                            {
+                                let sessions = std::mem::take(&mut imported.sessions);
+                                let (added, _) = self.store.import(sessions);
+                                self.save();
+                                self.info(format!("Imported {added} session(s)"));
+                                keep = false;
                             }
-                        ))
-                        .show(ui, |ui| {
-                            egui::ScrollArea::vertical()
-                                .max_height(160.0)
-                                .show(ui, |ui| {
-                                    for why in &imported.skipped {
-                                        ui.label(RichText::new(why).small());
-                                    }
-                                });
+                            if ui.button("Cancel").clicked()
+                                || ui.input(|i| i.key_pressed(Key::Escape))
+                            {
+                                keep = false;
+                            }
                         });
-                    }
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        if ui
-                            .add_enabled(new > 0, egui::Button::new("Import"))
-                            .clicked()
-                        {
-                            let sessions = std::mem::take(&mut imported.sessions);
-                            let (added, _) = self.store.import(sessions);
-                            self.save();
-                            self.info(format!("Imported {added} session(s)"));
-                            keep = false;
-                        }
-                        if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape))
-                        {
-                            keep = false;
-                        }
-                    });
+                    })
                 });
             }
             Modal::EditTunnel { tunnel, is_new } => {
@@ -205,38 +245,41 @@ impl App {
                 dialog(ctx, title)
                     .min_width(if MOBILE { 0.0 } else { 500.0 })
                     .show(ctx, |ui| {
-                        tunnel_form(ui, tunnel, &ssh);
-                        ui.separator();
-                        let problem = tunnel.validate().err().map(|e| e.to_string());
-                        if let Some(p) = &problem {
-                            ui.label(RichText::new(p).small().weak());
-                        }
-                        ui.horizontal(|ui| {
-                            let ok = problem.is_none();
-                            let save = ui.add_enabled(ok, egui::Button::new("Save")).clicked();
-                            let start = ui
-                                .add_enabled(ok, egui::Button::new("Save and start"))
-                                .clicked();
-                            if save || start {
-                                tunnel.dest_host = tunnel.dest_host.trim().to_string();
-                                let was_running = self.tunnels.is_running(tunnel.id);
-                                match self.store.tunnels.iter_mut().find(|t| t.id == tunnel.id) {
-                                    Some(existing) => *existing = tunnel.clone(),
-                                    None => self.store.tunnels.push(tunnel.clone()),
-                                }
-                                self.save();
-                                if start || was_running {
-                                    let t = tunnel.clone();
-                                    self.start_tunnel(&t);
-                                }
-                                keep = false;
+                        dialog_body(ui, |ui| {
+                            tunnel_form(ui, tunnel, &ssh);
+                            ui.separator();
+                            let problem = tunnel.validate().err().map(|e| e.to_string());
+                            if let Some(p) = &problem {
+                                ui.label(RichText::new(p).small().weak());
                             }
-                            if ui.button("Cancel").clicked()
-                                || ui.input(|i| i.key_pressed(Key::Escape))
-                            {
-                                keep = false;
-                            }
-                        });
+                            ui.horizontal(|ui| {
+                                let ok = problem.is_none();
+                                let save = ui.add_enabled(ok, egui::Button::new("Save")).clicked();
+                                let start = ui
+                                    .add_enabled(ok, egui::Button::new("Save and start"))
+                                    .clicked();
+                                if save || start {
+                                    tunnel.dest_host = tunnel.dest_host.trim().to_string();
+                                    let was_running = self.tunnels.is_running(tunnel.id);
+                                    match self.store.tunnels.iter_mut().find(|t| t.id == tunnel.id)
+                                    {
+                                        Some(existing) => *existing = tunnel.clone(),
+                                        None => self.store.tunnels.push(tunnel.clone()),
+                                    }
+                                    self.save();
+                                    if start || was_running {
+                                        let t = tunnel.clone();
+                                        self.start_tunnel(&t);
+                                    }
+                                    keep = false;
+                                }
+                                if ui.button("Cancel").clicked()
+                                    || ui.input(|i| i.key_pressed(Key::Escape))
+                                {
+                                    keep = false;
+                                }
+                            });
+                        })
                     });
             }
             Modal::ConfirmDeleteTunnel(id) => {
@@ -265,32 +308,35 @@ impl App {
             Modal::RenameTab { id, title } => {
                 let id = *id;
                 dialog(ctx, "Rename tab").show(ctx, |ui| {
-                    let r = ui.add(egui::TextEdit::singleline(title).desired_width(260.0));
-                    crate::app::focus_on_open(ui, &r);
-                    let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                    ui.horizontal(|ui| {
-                        let apply = ui.button("Rename").clicked() || enter;
-                        let reset = ui.button("Use session name").clicked();
-                        if apply || reset {
-                            let new = (apply && !title.trim().is_empty())
-                                .then(|| title.trim().to_string());
-                            if let Some((_, tab)) =
-                                self.dock.iter_all_tabs_mut().find(|(_, t)| t.id == id)
-                            {
-                                tab.custom_title = new;
+                    dialog_body(ui, |ui| {
+                        let r = ui.add(egui::TextEdit::singleline(title).desired_width(260.0));
+                        crate::app::focus_on_open(ui, &r);
+                        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                        ui.horizontal(|ui| {
+                            let apply = ui.button("Rename").clicked() || enter;
+                            let reset = ui.button("Use session name").clicked();
+                            if apply || reset {
+                                let new = (apply && !title.trim().is_empty())
+                                    .then(|| title.trim().to_string());
+                                if let Some((_, tab)) =
+                                    self.dock.iter_all_tabs_mut().find(|(_, t)| t.id == id)
+                                {
+                                    tab.custom_title = new;
+                                }
+                                keep = false;
                             }
-                            keep = false;
-                        }
-                        if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape))
-                        {
-                            keep = false;
-                        }
-                    });
+                            if ui.button("Cancel").clicked()
+                                || ui.input(|i| i.key_pressed(Key::Escape))
+                            {
+                                keep = false;
+                            }
+                        });
+                    })
                 });
             }
             Modal::Snippets { items, selected } => {
                 dialog(ctx, "Snippets")
-                    .show(ctx, |ui| {
+                    .show(ctx, |ui| dialog_body(ui, |ui| {
                         ui.label(
                             RichText::new(
                                 "Text you send often. Send one from the Snippets toolbar menu or a tab's menu; \
@@ -363,57 +409,61 @@ impl App {
                                 keep = false;
                             }
                         });
-                    });
+                    }));
             }
             Modal::Unlock { password, error } => {
                 dialog(ctx, "Unlock saved passwords").show(ctx, |ui| {
-                    ui.label("Saved passwords are protected by a master password.");
-                    // Not focused automatically: this dialog opens while the window
-                    // starts, and taking focus then left the input method dropping keys.
-                    let r = ui.add(
-                        egui::TextEdit::singleline(password)
-                            .password(true)
-                            .hint_text("click here, type, press Enter")
-                            .desired_width(260.0),
-                    );
-                    let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                    if let Some(e) = error.as_ref() {
-                        ui.label(RichText::new(e).color(Color32::from_rgb(230, 80, 80)));
-                    }
-                    ui.horizontal(|ui| {
-                        if ui.button("Unlock").clicked() || enter {
-                            match self.store.unlock(password) {
-                                Ok(()) => {
-                                    keep = false;
-                                    self.info("Saved passwords unlocked");
-                                    self.start_autostart_tunnels();
-                                    if self.store.settings.restore_tabs
-                                        && self.dock.iter_all_tabs().next().is_none()
-                                    {
-                                        self.restore_layout(ctx);
+                    dialog_body(ui, |ui| {
+                        ui.label("Saved passwords are protected by a master password.");
+                        // Not focused automatically: this dialog opens while the window
+                        // starts, and taking focus then left the input method dropping keys.
+                        let r = ui.add(
+                            egui::TextEdit::singleline(password)
+                                .password(true)
+                                .hint_text("click here, type, press Enter")
+                                .desired_width(260.0),
+                        );
+                        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                        if let Some(e) = error.as_ref() {
+                            ui.label(RichText::new(e).color(Color32::from_rgb(230, 80, 80)));
+                        }
+                        ui.horizontal(|ui| {
+                            if ui.button("Unlock").clicked() || enter {
+                                match self.store.unlock(password) {
+                                    Ok(()) => {
+                                        keep = false;
+                                        self.info("Saved passwords unlocked");
+                                        self.start_autostart_tunnels();
+                                        if self.store.settings.restore_tabs
+                                            && self.dock.iter_all_tabs().next().is_none()
+                                        {
+                                            self.restore_layout(ctx);
+                                        }
+                                    }
+                                    Err(e) => {
+                                        *error = Some(format!("{e:#}"));
+                                        password.clear();
                                     }
                                 }
-                                Err(e) => {
-                                    *error = Some(format!("{e:#}"));
-                                    password.clear();
-                                }
                             }
-                        }
-                        if ui
-                            .button("Continue without")
-                            .on_hover_text("Sessions connect, but saved passwords are not typed in")
-                            .clicked()
-                        {
-                            keep = false;
-                            self.start_autostart_tunnels();
-                        }
-                    });
+                            if ui
+                                .button("Continue without")
+                                .on_hover_text(
+                                    "Sessions connect, but saved passwords are not typed in",
+                                )
+                                .clicked()
+                            {
+                                keep = false;
+                                self.start_autostart_tunnels();
+                            }
+                        });
+                    })
                 });
             }
             Modal::MasterPassword { new, repeat, error } => {
                 let has = self.store.has_master_password();
                 dialog(ctx, "Master password")
-                    .show(ctx, |ui| {
+                    .show(ctx, |ui| dialog_body(ui, |ui| {
                         ui.label(if has {
                             "Saved passwords are protected by a master password. Set a new one, or remove it."
                         } else {
@@ -458,16 +508,18 @@ impl App {
                                 keep = false;
                             }
                         });
-                    });
+                    }));
             }
             Modal::About => {
                 dialog(ctx, "About").show(ctx, |ui| {
-                    ui.heading(format!("Connection Manager {}", env!("CARGO_PKG_VERSION")));
-                    ui.label("Rust/egui rewrite of the tabbed connection manager.");
-                    ui.label("Terminal emulation by alacritty_terminal.");
-                    if ui.button("Close").clicked() {
-                        keep = false;
-                    }
+                    dialog_body(ui, |ui| {
+                        ui.heading(format!("Connection Manager {}", env!("CARGO_PKG_VERSION")));
+                        ui.label("Rust/egui rewrite of the tabbed connection manager.");
+                        ui.label("Terminal emulation by alacritty_terminal.");
+                        if ui.button("Close").clicked() {
+                            keep = false;
+                        }
+                    })
                 });
             }
         }
@@ -485,16 +537,18 @@ fn confirm(
     mut on_yes: impl FnMut(),
 ) {
     dialog(ctx, title).show(ctx, |ui| {
-        ui.label(text);
-        ui.horizontal(|ui| {
-            if ui.button("Yes").clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
-                on_yes();
-                *keep = false;
-            }
-            if ui.button("No").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
-                *keep = false;
-            }
-        });
+        dialog_body(ui, |ui| {
+            ui.label(text);
+            ui.horizontal(|ui| {
+                if ui.button("Yes").clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                    on_yes();
+                    *keep = false;
+                }
+                if ui.button("No").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                    *keep = false;
+                }
+            });
+        })
     });
 }
 
