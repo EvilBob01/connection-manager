@@ -28,7 +28,8 @@ key file picker opens. All against the local test server described below.
 ## Next
 
 Proposed, not started: sessions that move between devices, [docs/hub-design.md](docs/hub-design.md). It ends with
-questions for the owner; do not start building before they are answered. Otherwise, the items under *Not tested* are
+questions for the owner; do not start building
+before the owner says so. The machine for it is described in [docs/hub-setup.md](docs/hub-setup.md). Otherwise, the items under *Not tested* are
 the most useful to check.
 
 Ideas, none of them promised: SFTP, tunnels, jump hosts and session import in the browser and Android

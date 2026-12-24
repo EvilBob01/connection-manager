@@ -154,7 +154,7 @@ disappoints, stage 1 with a VPN remains.
 
 ## Open questions for the owner
 
-1. Which machine will be the dedicated hub, and is it Linux and always on?
+1. *Answered:* the dedicated hub will be a Debian VM on the owner's own server; see [hub-setup.md](hub-setup.md).
 2. Is there already a VPN between the devices, for stage 1?
 3. Which systems must never go through a hub?
 4. Stage 2: is the iroh project's public relay acceptable, or only a self-run one?
