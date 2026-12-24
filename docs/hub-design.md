@@ -53,8 +53,9 @@ A hub can open terminals on every server it knows, so this decides whether the d
 - **No new open port.** Stage 1 goes through the hub's SSH server; stage 2 accepts only paired devices.
 - **The hub stores no passwords.** One that a device sends to open a session is used once, kept in memory only,
   and never logged. SSH keys are the hub's own (`~/.ssh`, or an agent).
-- **Never use a hub** is per session and per folder, checked by the device *and* by the hub, for systems whose
-  rules do not allow a machine in between.
+- **Never use a hub** is per session, checked by the device, for systems whose rules do not allow a machine in
+  between. The hub cannot know what a device has marked, so it also has its own list of hosts it refuses. Per
+  folder comes later: a folder is only a name on each session today, with nowhere to keep a setting.
 - **Lost device:** remove it on any hub. A hub that is offline goes on accepting the device until it is told, so
   the interface must show which hubs have confirmed the removal.
 - Attached devices are shown in the terminal, so nobody watches unnoticed.
@@ -74,6 +75,18 @@ VPN; the browser version uses the present relay, with only the hub in its `--all
 scrollback, screen, cursor, modes. After that it passes output on as it comes. Replaying the last bytes instead
 would be simpler, but breaks full-screen programs and any cut-off escape code.
 
+**Logging in to servers.** The hub runs the system's `ssh`, as the desktop app does on Linux, so the hub's own
+`~/.ssh/config`, keys and `known_hosts` apply. Old equipment that needs outdated algorithms is set up there once.
+A session's key file is a path on the device and means nothing on the hub, so it is not sent.
+
+**Only the hub answers the terminal.** Programs ask the terminal things (cursor position, colours, size) and
+`Listener` in `src/terminal.rs` writes the replies to the session. With several devices attached each would
+reply, and the extra replies would arrive as typed text. A terminal attached to a hub must therefore not reply.
+The same goes for filling in saved passwords and for startup commands: the hub does them, once per session.
+
+**Coming back.** A device that loses its connection, as Android does in the background, attaches again by itself
+when it can, and gets a fresh copy of the state. Startup commands do not run again.
+
 **Several devices at once** see the same terminal and can all type. Its size follows the device used last; the
 others show it with a margin, or scrolled.
 
@@ -91,14 +104,19 @@ of the state.
 
 **In the code.** `src/terminal.rs` has a `Backend` trait with PTY, serial, Telnet and russh versions; a hub session
 is one more. The larger job comes first: `config.rs`, `launch.rs` and `telnet.rs` must move to a library crate that
-does not need egui, so the hub can use them on a machine without a display.
+does not need egui, so the hub can use them on a machine without a display. So must the parts of `terminal.rs`
+that the hub shares: `Feeder`, `Listener` and the password prompts, which hold an `egui::Context` today.
+On the desktop the connection to the hub is the system's `ssh` with pipes, not a PTY, which would alter the
+messages; `background_ssh` in `launch.rs` already passes saved passwords that way. In the Android and browser
+versions `src/remote/ssh.rs` can only start a shell so far, and must learn to run a command.
 
 **In the app.** Settings: which saved session is the hub. Session list: a **Running** group with what is open on
 the hub; tap to continue. Closing a tab detaches; ending the session is a separate action, and says so.
 
 **Done when:** a job started on the desktop is continued on the phone and in the browser; turning off the first
 device's network does not disturb it; `vim` and `htop` look right after attaching from a smaller screen; a server
-without anything installed works.
+without anything installed works; a switch or router, over SSH and over Telnet, stays in its configuration mode
+across a move; with two devices attached, a cursor position request gets exactly one reply.
 
 ## Stage 2: paired devices, desktop hub
 
