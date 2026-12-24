@@ -27,7 +27,9 @@ key file picker opens. All against the local test server described below.
 
 ## Next
 
-Nothing is under way. The items under *Not tested* are the most useful to check.
+Proposed, not started: sessions that move between devices, [docs/hub-design.md](docs/hub-design.md). It ends with
+questions for the owner; do not start building before they are answered. Otherwise, the items under *Not tested* are
+the most useful to check.
 
 Ideas, none of them promised: SFTP, tunnels, jump hosts and session import in the browser and Android
 versions; MobaXterm Telnet/serial/shell import, which needs a sample line from a real export.
