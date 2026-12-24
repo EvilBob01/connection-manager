@@ -27,10 +27,13 @@ key file picker opens. All against the local test server described below.
 
 ## Next
 
-Proposed, not started: sessions that move between devices, [docs/hub-design.md](docs/hub-design.md). It ends with
-questions for the owner; do not start building
-before the owner says so. The machine for it is described in [docs/hub-setup.md](docs/hub-setup.md). Otherwise, the items under *Not tested* are
-the most useful to check.
+Nothing is being built. In this order:
+
+1. Sessions that move between devices: [docs/hub-design.md](docs/hub-design.md), proposed. It ends with questions
+   for the owner. Do not start building before the owner says so.
+2. The hub machine, [docs/hub-setup.md](docs/hub-setup.md), not created yet. Trying it with tmux first also tests
+   key logins from the phone on a real server.
+3. The other items under *Not tested*.
 
 Ideas, none of them promised: SFTP, tunnels, jump hosts and session import in the browser and Android
 versions; MobaXterm Telnet/serial/shell import, which needs a sample line from a real export.
@@ -44,6 +47,8 @@ versions; MobaXterm Telnet/serial/shell import, which needs a sample line from a
 - Saved data stays readable. `gcm-rs` strings inside the master-password key file, and the migration from
   the old `gcm-rs` config folder, are deliberate.
 - The Android build uses a plain shell script, not Gradle.
+- Sessions move between devices through a hub that is always on, a Debian VM (2026-12-24). It must also work for
+  switches and routers, where nothing can be installed, so tmux on each server is not enough.
 
 ## Rules
 
