@@ -236,10 +236,20 @@ fn session(name: &str, value: &str, folder: &str) -> std::result::Result<Session
             }
         }
         "1" => {
-            if !get(6).is_empty() {
-                return Err("Telnet through an SSH gateway is not supported yet".into());
-            }
             s.user = get(3).to_string();
+            let (host, port, user) = (get(6), get(7), get(8));
+            if host.contains("__PIPE__") {
+                return Err("more than one SSH gateway is not supported yet".into());
+            }
+            if !host.is_empty() {
+                if !user.is_empty() {
+                    s.gateway = format!("{user}@");
+                }
+                s.gateway.push_str(host);
+                if !port.is_empty() && port != "22" {
+                    s.gateway.push_str(&format!(":{port}"));
+                }
+            }
         }
         // SFTP sessions become SSH sessions; the SFTP pane browses them.
         "7" => {
@@ -390,12 +400,17 @@ web=#112#11%https://wiki.example.org%-1#MobaFont#0# #-1\r\n\
     }
 
     #[test]
-    fn telnet_through_a_gateway_is_reported() {
-        let why = one(&format!(
+    fn imports_telnet_through_a_gateway() {
+        let s = one(&format!(
             "sw=#98#1%192.0.2.7%23%admin%%2%198.51.100.1%22%jump%%0%0%%1080%%%0%-1%0#{TERM}#0# #-1"
         ))
-        .unwrap_err();
-        assert!(why.contains("SSH gateway"), "{why}");
+        .unwrap();
+        assert_eq!((s.host.as_str(), s.user.as_str()), ("192.0.2.7", "admin"));
+        assert_eq!(s.gateway, "jump@198.51.100.1");
+        let s = one("sw=#98#1%192.0.2.7%23%%%2%198.51.100.1%2200%").unwrap();
+        assert_eq!(s.gateway, "198.51.100.1:2200");
+        let why = one("sw=#98#1%192.0.2.7%23%%%2%a__PIPE__b%22__PIPE__22%").unwrap_err();
+        assert!(why.contains("more than one"), "{why}");
     }
 
     #[test]

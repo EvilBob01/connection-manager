@@ -50,6 +50,10 @@ pub fn open(ctx: &egui::Context, session: &Session, store: &Store) -> Result<Ter
             sys::spawn(ssh::run(session, keys, address, feeder, input));
             Ok(term)
         }
+        // Connecting directly instead could reach another machine.
+        Protocol::Telnet if !session.gateway.trim().is_empty() => Err(anyhow!(
+            "Telnet through an SSH gateway is not available in this version"
+        )),
         Protocol::Telnet => {
             let autofill = Autofill {
                 user: (!session.user.is_empty()).then(|| session.user.clone()),

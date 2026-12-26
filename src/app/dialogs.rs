@@ -795,6 +795,15 @@ fn session_form(
                 }
                 ui.end_row();
             }
+            if !LITE && s.protocol == Protocol::Telnet {
+                ui.label("SSH gateway");
+                ui.add(egui::TextEdit::singleline(&mut s.gateway).hint_text("user@host:port"))
+                    .on_hover_text(
+                        "Connect through this SSH server. If a saved SSH session has the same \
+                         host, port and user, its password, key and options are used.",
+                    );
+                ui.end_row();
+            }
             if !LITE && matches!(s.protocol, Protocol::Ssh | Protocol::Telnet) {
                 ui.label("Extra arguments");
                 let r = ui.text_edit_singleline(&mut s.extra_args);

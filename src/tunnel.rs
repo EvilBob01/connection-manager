@@ -180,7 +180,7 @@ pub fn tunnel_args(t: &Tunnel, s: &Session) -> Result<Vec<String>> {
 /// rather than closed. On Linux the kernel signals the child when its parent
 /// dies (`PR_SET_PDEATHSIG`).
 #[cfg(target_os = "linux")]
-fn die_with_parent(cmd: &mut Command) {
+pub(crate) fn die_with_parent(cmd: &mut Command) {
     use std::os::unix::process::CommandExt;
     // SAFETY: prctl is async-signal-safe and touches no memory of the parent.
     unsafe {
@@ -192,13 +192,13 @@ fn die_with_parent(cmd: &mut Command) {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn die_with_parent(_cmd: &mut Command) {}
+pub(crate) fn die_with_parent(_cmd: &mut Command) {}
 
 /// Windows counterpart of [`die_with_parent`]: put the child in a job object
 /// that kills its processes when the app's last handle to it closes, which
 /// happens however the app exits.
 #[cfg(windows)]
-fn kill_on_exit_job(child: &Child) {
+pub(crate) fn kill_on_exit_job(child: &Child) {
     use std::os::windows::io::AsRawHandle;
     use std::sync::OnceLock;
     use windows_sys::Win32::Foundation::HANDLE;

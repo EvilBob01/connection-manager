@@ -23,6 +23,10 @@ carry over. The package and command are now `connection-manager`, so remove the 
     It reports the window size and terminal type to the server, so full-screen programs fit the tab, and
     types the saved user name and password at the prompts. *Settings → Telnet* can switch to the
     system `telnet` instead, which is also the only way the session's *Extra arguments* are used.
+    *SSH gateway* (`user@host:port`) reaches devices behind an SSH server: the app runs
+    `ssh -W` and speaks Telnet through it, so nothing needs installing on the gateway. If a saved SSH session
+    has the same host, port and user, its password, key and options are used. Otherwise the gateway must
+    accept a key or the agent. Connect to the gateway once in an SSH tab first, to accept its host key.
   - **Mosh**: runs the system `mosh`, which stays connected across sleep, roaming and changing networks.
     The session's port, user and private key go to the ssh that mosh logs in with (`--ssh=...`), and
     a saved password is typed at the ssh prompt. *Mosh options* are passed to mosh itself, e.g.
@@ -82,7 +86,7 @@ safe. Anything that can't be imported is listed with the reason.
 | Source | What is read |
 |---|---|
 | **GNOME Connection Manager** | `~/.gcm/gcm.conf`: hosts, folders, saved passwords, tunnels, startup commands, colours, log flag. |
-| **MobaXterm** | A `.mxtsessions` export (*Sessions → Export*) or a whole configuration (`.mobaconf`): SSH, SFTP, Telnet, RDP, VNC, serial and PowerShell sessions with their folders, user, port, private key, jump hosts, X11/compression, login command, comment, colours and log flag. |
+| **MobaXterm** | A `.mxtsessions` export (*Sessions → Export*) or a whole configuration (`.mobaconf`): SSH, SFTP, Telnet, RDP, VNC, serial and PowerShell sessions with their folders, user, port, private key, jump hosts (SSH gateways for Telnet), X11/compression, login command, comment, colours and log flag. |
 | **PuTTY** (this computer) | On Windows the registry (`HKCU\Software\SimonTatham\PuTTY\Sessions`, read with `reg export`); elsewhere `~/.putty/sessions`. SSH, Telnet and serial sessions with user, port, key, X11/agent forwarding, compression, keep-alive, port forwards, colours and log flag. They go in a *PuTTY* folder. |
 | **PuTTY `.reg` file** | The same, from a registry export made on another machine: `reg export HKCU\Software\SimonTatham\PuTTY\Sessions putty.reg`. KiTTY exports work too. |
 
@@ -91,7 +95,7 @@ Notes:
 - MobaXterm's session format isn't documented. The importer follows the community write-up of
   [the `.mxtsessions` format](https://gist.github.com/Ruzgfpegk/ab597838e4abbe8de30d7224afd062ea). Telnet,
   serial and PowerShell entries follow a real export instead. What neither covers is listed as not imported
-  rather than guessed at: Telnet through an SSH gateway, other shells, web pages, and serial lines
+  rather than guessed at: Telnet through several SSH gateways, other shells, web pages, and serial lines
   other than 8 data bits, no parity, 1 stop bit.
 - Serial sessions arrive without a device, as MobaXterm asks for it at each start: choose it with *Edit…*.
   Check the flow control too, which is not imported. Once it has a device, importing again
@@ -284,7 +288,7 @@ same machine (`ps`), so on shared machines leave `/p:{password}` out and type it
 
 ## Not yet
 
-- Telnet through an SSH gateway, and MobaXterm sessions that use it.
+- Telnet through an SSH gateway in the browser and Android versions.
 
 ## Browser version
 

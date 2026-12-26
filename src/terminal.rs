@@ -184,6 +184,7 @@ enum TelnetPhase {
 struct TelnetConnect {
     host: String,
     port: u16,
+    gateway: Option<crate::launch::Gateway>,
     link: Arc<Mutex<TelnetLink>>,
     phase: TelnetPhase,
 }
@@ -206,12 +207,20 @@ impl Read for TelnetConnect {
                 }
                 TelnetPhase::Announce => {
                     self.phase = TelnetPhase::Connect;
-                    let msg = format!("Connecting to {}:{}…\r\n", self.host, self.port);
+                    let through = match &self.gateway {
+                        Some(g) => format!(" through {}", g.name),
+                        None => String::new(),
+                    };
+                    let msg = format!("Connecting to {}:{}{through}…\r\n", self.host, self.port);
                     return Ok(Self::emit(out, msg.as_bytes()));
                 }
                 TelnetPhase::Connect => {
                     let (cols, rows) = self.link.lock().unwrap().size;
-                    self.phase = match crate::telnet::connect(&self.host, self.port, cols, rows) {
+                    let connected = match &self.gateway {
+                        Some(g) => crate::telnet::connect_program(g.command(), cols, rows),
+                        None => crate::telnet::connect(&self.host, self.port, cols, rows),
+                    };
+                    self.phase = match connected {
                         Ok((reader, mut writer, control)) => {
                             let mut link = self.link.lock().unwrap();
                             if link.closed {
@@ -577,6 +586,7 @@ impl Terminal {
         ctx: &egui::Context,
         host: &str,
         port: u16,
+        gateway: Option<crate::launch::Gateway>,
         autofill: Autofill,
         scrollback: usize,
     ) -> Self {
@@ -590,6 +600,7 @@ impl Terminal {
         let reader = TelnetConnect {
             host: host.to_string(),
             port,
+            gateway,
             link: link.clone(),
             phase: TelnetPhase::Announce,
         };

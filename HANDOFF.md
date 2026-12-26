@@ -85,6 +85,7 @@ CC_aarch64_linux_android=$NDK_BIN/aarch64-linux-android26-clang AR_aarch64_linux
 
 - **Test server:** `cargo run -p connection-manager-relay --example test_sshd` listens on 127.0.0.1:2222,
   password `test`. Pass an `authorized_keys` file to accept keys, and `--keys-only` to refuse passwords.
+  It also works as a gateway (`ssh -W`, `ssh -J`) to ports on the same computer.
   It makes a new host key on every start, so the app rightly refuses it the second time: use another
   port on the phone's side (next item), or clear the app's data.
 - **Phone over USB:** `adb reverse tcp:2230 tcp:2222`, then connect to `test@127.0.0.1:2230` in the app.
