@@ -82,7 +82,7 @@ safe. Anything that can't be imported is listed with the reason.
 | Source | What is read |
 |---|---|
 | **GNOME Connection Manager** | `~/.gcm/gcm.conf`: hosts, folders, saved passwords, tunnels, startup commands, colours, log flag. |
-| **MobaXterm** | A `.mxtsessions` export (*Sessions → Export*): SSH, SFTP, RDP and VNC sessions with their folders, user, port, private key, jump hosts, X11/compression, login command, comment, colours and log flag. |
+| **MobaXterm** | A `.mxtsessions` export (*Sessions → Export*) or a whole configuration (`.mobaconf`): SSH, SFTP, Telnet, RDP, VNC, serial and PowerShell sessions with their folders, user, port, private key, jump hosts, X11/compression, login command, comment, colours and log flag. |
 | **PuTTY** (this computer) | On Windows the registry (`HKCU\Software\SimonTatham\PuTTY\Sessions`, read with `reg export`); elsewhere `~/.putty/sessions`. SSH, Telnet and serial sessions with user, port, key, X11/agent forwarding, compression, keep-alive, port forwards, colours and log flag. They go in a *PuTTY* folder. |
 | **PuTTY `.reg` file** | The same, from a registry export made on another machine: `reg export HKCU\Software\SimonTatham\PuTTY\Sessions putty.reg`. KiTTY exports work too. |
 
@@ -90,10 +90,15 @@ Notes:
 
 - MobaXterm's session format isn't documented. The importer follows the community write-up of
   [the `.mxtsessions` format](https://gist.github.com/Ruzgfpegk/ab597838e4abbe8de30d7224afd062ea). Telnet,
-  serial and local-shell entries aren't covered there, so they are listed as not imported rather than
-  guessed at.
-- Neither MobaXterm nor PuTTY exports passwords. Saved PuTTY keys are `.ppk` files, which OpenSSH can't
-  read: convert them with `puttygen key.ppk -O private-openssh -o key` and point the session at the result.
+  serial and PowerShell entries follow a real export instead. What neither covers is listed as not imported
+  rather than guessed at: Telnet through an SSH gateway, other shells, web pages, and serial lines
+  other than 8 data bits, no parity, 1 stop bit.
+- Serial sessions arrive without a device, as MobaXterm asks for it at each start: choose it with *Edit…*.
+  Check the flow control too, which is not imported. Once it has a device, importing again
+  adds the session again.
+- Passwords are not imported from MobaXterm or PuTTY, not even from a `.mobaconf`, which contains them.
+- Saved PuTTY keys are `.ppk` files, which OpenSSH can't read: convert them with
+  `puttygen key.ppk -O private-openssh -o key` and point the session at the result.
 - PuTTY's rlogin, raw and SUPDUP sessions have no equivalent here and are skipped.
 
 ## Keys and mouse
@@ -279,8 +284,7 @@ same machine (`ps`), so on shared machines leave `/p:{password}` out and type it
 
 ## Not yet
 
-- MobaXterm Telnet, serial and local-shell sessions on import (their export format isn't documented;
-  a sample exported line would make them possible).
+- Telnet through an SSH gateway, and MobaXterm sessions that use it.
 
 ## Browser version
 
@@ -361,7 +365,7 @@ when the repository has the secrets `ANDROID_KEYSTORE_BASE64` (the keystore file
 | `src/launch.rs` | Session → command line (ssh/telnet args, RDP/VNC templates), askpass helper |
 | `src/config.rs` | Sessions, settings, TOML storage, password encryption |
 | `src/gcm_import.rs` | Reader for the original GCM config and its pyAES passwords |
-| `src/mobaxterm.rs` | Reader for MobaXterm `.mxtsessions` exports |
+| `src/mobaxterm.rs` | Reader for MobaXterm `.mxtsessions` and `.mobaconf` exports |
 | `src/putty.rs` | Reader for PuTTY sessions (registry export, `.reg` files, `~/.putty/sessions`) |
 | `src/fonts.rs` | System fallback fonts |
 | `src/app/mobile.rs` | Android version: the phone layout and key row |

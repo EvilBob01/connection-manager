@@ -36,7 +36,7 @@ Nothing is being built. In this order:
 3. The other items under *Not tested*.
 
 Ideas, none of them promised: SFTP, tunnels, jump hosts and session import in the browser and Android
-versions; MobaXterm Telnet/serial/shell import, which needs a sample line from a real export.
+versions; MobaXterm import of other shells and serial settings, which needs a sample line from a real export.
 
 ## Decisions already made
 

@@ -1,4 +1,5 @@
-//! Import sessions from a MobaXterm `.mxtsessions` export.
+//! Import sessions from a MobaXterm `.mxtsessions` export, or from the
+//! `[Bookmarks]` sections of a whole `.mobaconf` configuration.
 //!
 //! The format is undocumented; this follows the community write-up at
 //! <https://gist.github.com/Ruzgfpegk/ab597838e4abbe8de30d7224afd062ea>
@@ -8,8 +9,9 @@
 //! `<logout flag>#<icon>#<settings>#<terminal>#<start mode>#<comment>#<tab colour>`,
 //! where `<settings>` is `%`-separated with the session type first.
 //!
-//! Only types whose field layout is documented are imported (SSH, SFTP,
-//! RDP, VNC); others are reported as skipped rather than guessed.
+//! SSH, SFTP, RDP and VNC follow that write-up; Telnet, serial and PowerShell
+//! follow a real export (2026-12). Anything else is reported as skipped rather
+//! than guessed. The saved passwords in a `.mobaconf` are not read.
 
 use std::fs;
 use std::path::Path;
@@ -49,6 +51,29 @@ fn unescape(s: &str) -> String {
         .replace("__DIEZE__", "#")
         .replace("__PERCENT__", "%")
         .replace("_CurrentDrive_", "C")
+}
+
+/// A path on this computer. `_DesktopDir_` stands for the user's desktop.
+fn local_path(field: &str) -> String {
+    let path = unescape(field);
+    match (path.strip_prefix("_DesktopDir_"), dirs::desktop_dir()) {
+        (Some(rest), Some(desktop)) => format!("{}{rest}", desktop.display()),
+        _ => path,
+    }
+}
+
+/// A PowerShell string that stands for exactly `s`. PowerShell takes the
+/// typographic single quotes for `'` too; doubling any of them escapes it.
+fn powershell_quote(s: &str) -> String {
+    let mut out = String::from("'");
+    for c in s.chars() {
+        if matches!(c, '\'' | '\u{2018}'..='\u{201b}') {
+            out.push(c);
+        }
+        out.push(c);
+    }
+    out.push('\'');
+    out
 }
 
 fn is_on(v: &str) -> bool {
@@ -133,20 +158,25 @@ fn session(name: &str, value: &str, folder: &str) -> std::result::Result<Session
 
     let protocol = match get(0) {
         "0" | "7" => Protocol::Ssh,
+        "1" => Protocol::Telnet,
         "4" => Protocol::Rdp,
         "5" => Protocol::Vnc,
+        "8" => Protocol::Serial,
+        "10" => Protocol::Local,
         other => return Err(format!("session type {other} is not supported yet")),
     };
     let mut s = Session::new(protocol);
     s.name = name.to_string();
     s.folder = folder.to_string();
-    s.host = get(1).to_string();
-    if s.host.is_empty() {
-        return Err("no host".into());
-    }
-    s.port = get(2).parse().unwrap_or(0);
-    if s.port == protocol.default_port() {
-        s.port = 0;
+    if !matches!(protocol, Protocol::Serial | Protocol::Local) {
+        s.host = get(1).to_string();
+        if s.host.is_empty() {
+            return Err("no host".into());
+        }
+        s.port = get(2).parse().unwrap_or(0);
+        if s.port == protocol.default_port() {
+            s.port = 0;
+        }
     }
     s.description = groups
         .get(5)
@@ -162,7 +192,7 @@ fn session(name: &str, value: &str, folder: &str) -> std::result::Result<Session
             s.x11 = is_on(get(5));
             s.compression = is_on(get(6));
             s.commands = unescape(get(7));
-            s.private_key = unescape(get(14));
+            s.private_key = local_path(get(14));
             s.agent_forward = is_on(get(34));
             // Jump hosts: parallel `__PIPE__`-separated lists of host, port and user.
             let hosts = get(8);
@@ -204,18 +234,52 @@ fn session(name: &str, value: &str, folder: &str) -> std::result::Result<Session
                     };
                 }
             }
-            s.fg_color = color(tget(6), "236,236,236");
-            s.bg_color = color(tget(7), "30,30,30");
-            s.log = is_on(tget(11));
+        }
+        "1" => {
+            if !get(6).is_empty() {
+                return Err("Telnet through an SSH gateway is not supported yet".into());
+            }
+            s.user = get(3).to_string();
         }
         // SFTP sessions become SSH sessions; the SFTP pane browses them.
         "7" => {
             s.user = get(3).to_string();
             s.compression = is_on(get(5));
-            s.private_key = unescape(get(9));
+            s.private_key = local_path(get(9));
         }
         "4" => s.user = get(3).to_string(),
+        // The device is left empty: MobaXterm asked for it at every start.
+        "8" => {
+            // The speed has 1000000 added to it. The other settings are
+            // positions in lists, of which only these are known (8, none, 1).
+            let baud = get(2)
+                .parse()
+                .ok()
+                .and_then(|n: u32| n.checked_sub(1_000_000));
+            match (baud, get(3), get(4), get(5)) {
+                (Some(baud), "3", "0", "0") if baud > 0 => s.serial.baud = baud,
+                _ => return Err("these serial settings are not supported yet".into()),
+            }
+        }
+        "10" => {
+            if get(1) != "2" {
+                return Err(format!("shell type {} is not supported yet", get(1)));
+            }
+            s.host = "powershell.exe".into();
+            let folder = local_path(get(2));
+            if !folder.is_empty() {
+                let command = format!("Set-Location -LiteralPath {}", powershell_quote(&folder));
+                s.extra_args = shlex::try_join(["-NoExit", "-Command", command.as_str()])
+                    .map_err(|_| "unusable start folder")?;
+            }
+        }
         _ => {}
+    }
+    // SFTP, RDP and VNC sessions have no terminal of their own to set up.
+    if matches!(get(0), "0" | "1" | "8" | "10") {
+        s.fg_color = color(tget(6), "236,236,236");
+        s.bg_color = color(tget(7), "30,30,30");
+        s.log = is_on(tget(11));
     }
     Ok(s)
 }
@@ -232,7 +296,7 @@ Deck=#109#0%192.168.137.40%2222%deck%%0%0%uptime__PTVIRG__ w%bastion__PIPE__inne
 rdp-desktop=#91#4%192.168.1.50%3389%admin%0%0%0%0%-1%0%0%-1#MobaFont#0# #-1\r\n\
 vnc-box=#128#5%10.0.0.9%5901%-1%0#MobaFont#0# #-1\r\n\
 files=#140#7%sftp.example.org%22%bob%-1%-1%%0%0%#MobaFont#0# #-1\r\n\
-router=#98#1%192.168.1.1%23%admin#MobaFont#0# #-1\r\n\
+web=#112#11%https://wiki.example.org%-1#MobaFont#0# #-1\r\n\
 \r\n[Misc]\r\nNotASession=#109#0%x%22\r\n";
 
     #[test]
@@ -240,7 +304,7 @@ router=#98#1%192.168.1.1%23%admin#MobaFont#0# #-1\r\n\
         let r = parse(SAMPLE);
         assert_eq!(r.sessions.len(), 5, "{:?}", r.skipped);
         assert_eq!(r.skipped.len(), 1);
-        assert!(r.skipped[0].starts_with("router: session type 1"));
+        assert!(r.skipped[0].starts_with("web: session type 11"));
 
         let reference = &r.sessions[0];
         assert_eq!(
@@ -289,6 +353,115 @@ router=#98#1%192.168.1.1%23%admin#MobaFont#0# #-1\r\n\
             (sftp.protocol, sftp.user.as_str(), sftp.compression),
             (Protocol::Ssh, "bob", true)
         );
+    }
+
+    /// One session line in the layout of a real export (MobaXterm 26, 2026-12), with made-up values.
+    fn one(line: &str) -> std::result::Result<Session, String> {
+        let mut r = parse(&format!(
+            "[Bookmarks]\r\nSubRep=\r\nImgNum=42\r\n{line}\r\n"
+        ));
+        match r.sessions.pop() {
+            Some(s) => Ok(s),
+            None => Err(r.skipped.pop().expect("neither imported nor skipped")),
+        }
+    }
+
+    const TERM: &str = "MobaFont%10%0%0%-1%15%255,204,102%30,30,30%180,180,192%0%-1%-1%%xterm";
+
+    #[test]
+    fn imports_telnet() {
+        let s = one(&format!(
+            "sw=#98#1%192.0.2.7%2323%admin%%2%%%%%0%0%%1080%%%0%-1%0#{TERM}#0#rack 2#-1"
+        ))
+        .unwrap();
+        assert_eq!(
+            (s.protocol, s.host.as_str(), s.port, s.user.as_str()),
+            (Protocol::Telnet, "192.0.2.7", 2323, "admin")
+        );
+        assert_eq!(s.fg_color, "#ffcc66");
+        assert!(s.log);
+        assert_eq!(s.description, "rack 2");
+    }
+
+    #[test]
+    fn imports_a_shortened_telnet_line() {
+        let s = one("sw=#98#1%192.0.2.7%23%%").unwrap();
+        assert_eq!((s.host.as_str(), s.port), ("192.0.2.7", 0));
+    }
+
+    #[test]
+    fn telnet_through_a_gateway_is_reported() {
+        let why = one(&format!(
+            "sw=#98#1%192.0.2.7%23%admin%%2%198.51.100.1%22%jump%%0%0%%1080%%%0%-1%0#{TERM}#0# #-1"
+        ))
+        .unwrap_err();
+        assert!(why.contains("SSH gateway"), "{why}");
+    }
+
+    #[test]
+    fn imports_serial_without_a_port() {
+        let s = one(&format!(
+            "con=#131#8%-1%1009600%3%0%0%1%0%Choose at session start#{TERM}#0# #-1"
+        ))
+        .unwrap();
+        assert_eq!((s.protocol, s.host.as_str()), (Protocol::Serial, ""));
+        assert_eq!(s.serial.baud, 9600);
+    }
+
+    #[test]
+    fn serial_settings_of_unknown_meaning_are_reported() {
+        // Only 8 data bits, no parity and 1 stop bit have been seen in an export.
+        for settings in ["1009600%2%0%0", "1009600%3%1%0", "1009600%3%0%1", "7%3%0%0"] {
+            let why = one(&format!("con=#131#8%-1%{settings}%1%0%x#{TERM}#0# #-1")).unwrap_err();
+            assert!(why.contains("serial settings"), "{settings}: {why}");
+        }
+    }
+
+    #[test]
+    fn imports_powershell_with_its_folder() {
+        let s = one(&format!("ps=#192#10%2%C:\\it's here#{TERM}#0# #-1")).unwrap();
+        assert_eq!(
+            (s.protocol, s.host.as_str()),
+            (Protocol::Local, "powershell.exe")
+        );
+        assert_eq!(
+            shlex::split(&s.extra_args).unwrap(),
+            [
+                "-NoExit",
+                "-Command",
+                "Set-Location -LiteralPath 'C:\\it''s here'"
+            ]
+        );
+        let s = one(&format!("ps=#192#10%2%#{TERM}#0# #-1")).unwrap();
+        assert_eq!(s.extra_args, "");
+    }
+
+    #[test]
+    fn powershell_folder_cannot_end_its_quotes() {
+        // PowerShell also ends a quoted string at typographic single quotes.
+        let s = one("ps=#192#10%2%C:\\a\u{2019}; calc #").unwrap();
+        let args = shlex::split(&s.extra_args).unwrap();
+        assert_eq!(
+            args[2],
+            "Set-Location -LiteralPath 'C:\\a\u{2019}\u{2019}; calc'"
+        );
+    }
+
+    #[test]
+    fn other_shells_are_reported() {
+        let why = one(&format!("sh=#193#10%4%#{TERM}#0# #-1")).unwrap_err();
+        assert!(why.contains("shell type 4"), "{why}");
+    }
+
+    #[test]
+    fn key_on_the_desktop() {
+        let s = one("a=#109#0%192.0.2.1%22%u%%-1%-1%%%%%0%0%0%_DesktopDir_\\keys\\a.pem#").unwrap();
+        let desktop = dirs::desktop_dir().map(|d| d.display().to_string());
+        let want = match desktop {
+            Some(d) => format!("{d}\\keys\\a.pem"),
+            None => "_DesktopDir_\\keys\\a.pem".into(),
+        };
+        assert_eq!(s.private_key, want);
     }
 
     #[test]

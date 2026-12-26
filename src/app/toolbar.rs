@@ -281,7 +281,7 @@ impl App {
             self.import_from(ImportSource::Gcm);
         }
         if ui
-            .button("MobaXterm sessions file (.mxtsessions)…")
+            .button("MobaXterm export (.mxtsessions, .mobaconf)…")
             .clicked()
         {
             ui.close();
@@ -327,7 +327,7 @@ impl App {
                 let Some(path) = pick(
                     "Import MobaXterm sessions",
                     "MobaXterm sessions",
-                    &["mxtsessions", "moba"],
+                    &["mxtsessions", "mobaconf", "moba"],
                 ) else {
                     return;
                 };
