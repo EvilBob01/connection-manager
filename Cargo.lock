@@ -1044,7 +1044,7 @@ dependencies = [
 
 [[package]]
 name = "connection-manager"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "aes-gcm 0.10.3",
  "alacritty_terminal",
@@ -1088,7 +1088,7 @@ dependencies = [
 
 [[package]]
 name = "connection-manager-relay"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "axum",
  "futures",
