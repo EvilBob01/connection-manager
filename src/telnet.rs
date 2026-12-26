@@ -5,11 +5,15 @@
 //! server sends, answers option negotiation, and encodes what the user types.
 //! It agrees to the options a terminal needs (server echo, suppress go-ahead,
 //! binary, window size, terminal type) and refuses everything else.
-//! [`connect`] wraps it around a TCP connection for the terminal tab.
+//! [`connect`] wraps it around a TCP connection for the terminal tab, and
+//! [`connect_program`] around a program such as `ssh -W`, for servers behind
+//! an SSH gateway.
 
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpStream, ToSocketAddrs};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::Duration;
 
 const IAC: u8 = 255;
@@ -225,13 +229,42 @@ impl Protocol {
 
 struct Shared {
     proto: Protocol,
-    stream: TcpStream,
+    stream: Box<dyn Write + Send>,
+}
+
+/// The program that carries a connection, and what it said on stderr.
+struct Program {
+    child: Arc<Mutex<Child>>,
+    errors: Arc<Mutex<Vec<u8>>>,
+}
+
+impl Program {
+    /// After its output has ended: why it failed, if it did.
+    fn failure(&self) -> Option<String> {
+        // Never wait while holding the lock: closing the tab needs it.
+        for _ in 0..40 {
+            let status = self.child.lock().unwrap().try_wait();
+            match status {
+                Ok(Some(status)) if status.success() => return None,
+                Ok(None) => thread::sleep(Duration::from_millis(50)),
+                _ => break,
+            }
+        }
+        // Its last words may still be on their way from the other pipe.
+        thread::sleep(Duration::from_millis(100));
+        let errors = self.errors.lock().unwrap();
+        Some(crate::launch::explain_ssh_failure(
+            &String::from_utf8_lossy(&errors),
+        ))
+    }
 }
 
 /// Reads server output with protocol traffic removed and answered.
 pub struct Reader {
     shared: Arc<Mutex<Shared>>,
-    stream: TcpStream,
+    stream: Box<dyn Read + Send>,
+    /// Asked once, at the end, whether it failed.
+    program: Option<Program>,
     buf: Vec<u8>,
     pending: Vec<u8>,
 }
@@ -241,7 +274,12 @@ impl Read for Reader {
         while self.pending.is_empty() {
             let n = self.stream.read(&mut self.buf)?;
             if n == 0 {
-                return Ok(0);
+                let Some(why) = self.program.take().and_then(|p| p.failure()) else {
+                    return Ok(0);
+                };
+                let why = why.replace('\r', "").replace('\n', "\r\n");
+                self.pending = format!("\r\n\x1b[31m{why}\x1b[0m\r\n").into_bytes();
+                break;
             }
             let mut reply = Vec::new();
             let mut shared = self.shared.lock().unwrap();
@@ -280,6 +318,13 @@ impl Write for Writer {
 /// Window size changes and hang-up.
 pub struct Control {
     shared: Arc<Mutex<Shared>>,
+    link: Link,
+}
+
+/// What to end when the tab is closed.
+enum Link {
+    Tcp(TcpStream),
+    Program(Arc<Mutex<Child>>),
 }
 
 impl Control {
@@ -291,7 +336,24 @@ impl Control {
     }
 
     pub fn close(&self) {
-        let _ = self.shared.lock().unwrap().stream.shutdown(Shutdown::Both);
+        match &self.link {
+            Link::Tcp(stream) => {
+                let _ = stream.shutdown(Shutdown::Both);
+            }
+            Link::Program(child) => {
+                let mut child = child.lock().unwrap();
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn running(&self) -> bool {
+        match &self.link {
+            Link::Tcp(_) => true,
+            Link::Program(child) => matches!(child.lock().unwrap().try_wait(), Ok(None)),
+        }
     }
 }
 
@@ -315,8 +377,72 @@ pub fn connect(
     }
     let stream = stream.ok_or(last)?;
     stream.set_nodelay(true)?;
-    let mut write_half = stream.try_clone()?;
-    write_half.write_all(&Protocol::greeting())?;
+    let write_half = Box::new(stream.try_clone()?);
+    let link = Link::Tcp(stream.try_clone()?);
+    start(Box::new(stream), write_half, link, None, cols, rows)
+}
+
+/// Talk to a server through `cmd`'s standard input and output. If the
+/// program fails, the reason it gave is shown as the last output.
+pub fn connect_program(
+    mut cmd: Command,
+    cols: u16,
+    rows: u16,
+) -> io::Result<(Reader, Writer, Control)> {
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    crate::tunnel::die_with_parent(&mut cmd);
+    let mut child = cmd.spawn()?;
+    #[cfg(windows)]
+    crate::tunnel::kill_on_exit_job(&child);
+    let (Some(stdin), Some(stdout), Some(mut stderr)) =
+        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
+        unreachable!("all three are piped");
+    };
+    let errors = Arc::new(Mutex::new(Vec::new()));
+    let log = errors.clone();
+    thread::spawn(move || {
+        const MAX_ERRORS: usize = 4096;
+        let mut buf = [0u8; 1024];
+        // Read to the end even when full, or the program would block.
+        while let Ok(n @ 1..) = stderr.read(&mut buf) {
+            let mut log = log.lock().unwrap();
+            let room = MAX_ERRORS.saturating_sub(log.len());
+            log.extend_from_slice(&buf[..n.min(room)]);
+        }
+    });
+    let child = Arc::new(Mutex::new(child));
+    let program = Program {
+        child: child.clone(),
+        errors,
+    };
+    start(
+        Box::new(stdout),
+        Box::new(stdin),
+        Link::Program(child),
+        Some(program),
+        cols,
+        rows,
+    )
+}
+
+fn start(
+    stream: Box<dyn Read + Send>,
+    mut write_half: Box<dyn Write + Send>,
+    link: Link,
+    program: Option<Program>,
+    cols: u16,
+    rows: u16,
+) -> io::Result<(Reader, Writer, Control)> {
+    let greeted = write_half
+        .write_all(&Protocol::greeting())
+        .and_then(|()| write_half.flush());
+    // A program that is already gone explains itself when it is read.
+    if program.is_none() {
+        greeted?;
+    }
     let shared = Arc::new(Mutex::new(Shared {
         proto: Protocol::new(cols, rows),
         stream: write_half,
@@ -325,13 +451,14 @@ pub fn connect(
         Reader {
             shared: shared.clone(),
             stream,
+            program,
             buf: vec![0; 16 * 1024],
             pending: Vec::new(),
         },
         Writer {
             shared: shared.clone(),
         },
-        Control { shared },
+        Control { shared, link },
     ))
 }
 
@@ -339,7 +466,6 @@ pub fn connect(
 mod tests {
     use super::*;
     use std::net::TcpListener;
-    use std::thread;
 
     #[test]
     fn endless_subnegotiation_is_bounded() {
@@ -414,6 +540,52 @@ mod tests {
         );
         run(&mut p, &[IAC, DO, OPT_BINARY]);
         assert_eq!(p.encode(b"\r"), b"\r");
+    }
+
+    /// A shell command on either system, standing in for ssh.
+    fn program(windows: &str, unix: &str) -> Command {
+        let mut cmd;
+        if cfg!(windows) {
+            cmd = Command::new("cmd");
+            cmd.args(["/C", windows]);
+        } else {
+            cmd = Command::new("sh");
+            cmd.args(["-c", unix]);
+        }
+        cmd
+    }
+
+    fn read_all(mut reader: Reader) -> String {
+        let mut out = Vec::new();
+        reader.read_to_end(&mut out).unwrap();
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    #[test]
+    fn reads_from_a_program() {
+        let cmd = program("echo login:", "echo login:");
+        let (reader, _writer, _control) = connect_program(cmd, 80, 24).unwrap();
+        assert_eq!(read_all(reader).trim(), "login:");
+    }
+
+    #[test]
+    fn shows_why_a_program_failed() {
+        let cmd = program("echo no route 1>&2 & exit 1", "echo no route >&2; exit 1");
+        let (reader, _writer, _control) = connect_program(cmd, 80, 24).unwrap();
+        let out = read_all(reader);
+        assert!(out.contains("no route"), "{out:?}");
+    }
+
+    #[test]
+    fn closing_stops_the_program() {
+        let cmd = program("set /p x=", "exec sleep 60");
+        let (reader, _writer, control) = connect_program(cmd, 80, 24).unwrap();
+        let started = std::time::Instant::now();
+        control.close();
+        control.close();
+        drop(reader);
+        assert!(!control.running());
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     /// A tiny server: negotiates, asks for login, and checks what comes back.

@@ -428,7 +428,7 @@ impl App {
             }
         }
         let settings = &self.store.settings;
-        launch::build(session, settings).and_then(|l| match l {
+        launch::build(session, settings, &self.store.sessions).and_then(|l| match l {
             Launch::Pty {
                 program,
                 args,
@@ -443,10 +443,12 @@ impl App {
                 host,
                 port,
                 autofill,
+                gateway,
             } => Ok(Some(Terminal::open_telnet(
                 ctx,
                 &host,
                 port,
+                gateway,
                 autofill,
                 settings.scrollback,
             ))),

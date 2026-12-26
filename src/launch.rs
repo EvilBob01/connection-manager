@@ -16,6 +16,33 @@ pub struct Autofill {
     pub host: Option<String>,
 }
 
+/// The ssh command that carries a Telnet connection through a gateway.
+#[derive(Clone)]
+pub struct Gateway {
+    /// For messages.
+    pub name: String,
+    pub program: String,
+    pub args: Vec<String>,
+    /// The gateway's own saved password, for the askpass helper.
+    pub password: String,
+    pub host: String,
+}
+
+impl Gateway {
+    pub fn command(&self) -> std::process::Command {
+        let mut cmd = background_ssh(&self.program, &self.password, &self.host);
+        cmd.args(&self.args);
+        cmd
+    }
+}
+
+/// Without the password.
+impl std::fmt::Debug for Gateway {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Gateway({} {:?})", self.program, self.args)
+    }
+}
+
 #[derive(Debug)]
 pub enum Launch {
     Pty {
@@ -32,6 +59,7 @@ pub enum Launch {
         host: String,
         port: u16,
         autofill: Autofill,
+        gateway: Option<Gateway>,
     },
     External {
         program: String,
@@ -60,7 +88,59 @@ pub fn check_target(s: &Session) -> Result<()> {
     Ok(())
 }
 
-pub fn build(s: &Session, settings: &Settings) -> Result<Launch> {
+/// The login for a gateway written as `[user@]host[:port]`: the saved SSH
+/// session for it if there is one, with its password, key and options.
+fn find_gateway(spec: &str, sessions: &[Session]) -> Result<Session> {
+    let wanted = Session::from_quick(spec)
+        .filter(|g| g.protocol == Protocol::Ssh)
+        .ok_or_else(|| anyhow!("cannot read the SSH gateway {spec:?}: use user@host:port"))?;
+    let saved = sessions.iter().find(|s| {
+        s.protocol == Protocol::Ssh
+            && s.host.eq_ignore_ascii_case(&wanted.host)
+            && s.effective_port() == wanted.effective_port()
+            && (wanted.user.is_empty() || s.user == wanted.user)
+    });
+    let gateway = saved.cloned().unwrap_or(wanted);
+    check_target(&gateway)?;
+    Ok(gateway)
+}
+
+/// `ssh -W`: the gateway connects to `s` and passes the bytes on.
+fn gateway(s: &Session, settings: &Settings, sessions: &[Session]) -> Result<Option<Gateway>> {
+    if s.gateway.trim().is_empty() {
+        return Ok(None);
+    }
+    let g = find_gateway(&s.gateway, sessions)?;
+    let target = if s.host.contains(':') && !s.host.starts_with('[') {
+        format!("[{}]:{}", s.host, s.effective_port())
+    } else {
+        format!("{}:{}", s.host, s.effective_port())
+    };
+    // Only errors: a login banner is not one.
+    let mut args = vec!["-o".into(), "LogLevel=ERROR".into()];
+    if g.keepalive == 0 {
+        args.extend(["-o".into(), "ServerAliveInterval=30".into()]);
+    }
+    args.extend(["-W".into(), target]);
+    if g.port != 0 && g.port != 22 {
+        args.extend(["-p".into(), g.port.to_string()]);
+    }
+    args.extend(ssh_common_args(&g)?);
+    if !g.user.is_empty() {
+        args.extend(["-l".into(), g.user.clone()]);
+    }
+    args.push(g.host.clone());
+    Ok(Some(Gateway {
+        name: s.gateway.trim().to_string(),
+        program: settings.ssh_command.clone(),
+        args,
+        password: g.password.clone(),
+        host: g.host,
+    }))
+}
+
+/// `sessions` are the saved ones, to find a gateway's login in.
+pub fn build(s: &Session, settings: &Settings, sessions: &[Session]) -> Result<Launch> {
     if !matches!(s.protocol, Protocol::Local | Protocol::Serial) {
         check_target(s)?;
     }
@@ -106,7 +186,7 @@ pub fn build(s: &Session, settings: &Settings) -> Result<Launch> {
                 },
             })
         }
-        Protocol::Telnet if !settings.use_system_telnet => {
+        Protocol::Telnet if !settings.use_system_telnet || !s.gateway.trim().is_empty() => {
             if s.host.is_empty() {
                 return Err(anyhow!("no host set"));
             }
@@ -118,6 +198,7 @@ pub fn build(s: &Session, settings: &Settings) -> Result<Launch> {
                     password: non_empty(&s.password),
                     host: None,
                 },
+                gateway: gateway(s, settings, sessions)?,
             })
         }
         Protocol::Mosh => {
@@ -318,6 +399,8 @@ pub fn explain_ssh_failure(out: &str) -> String {
     let out = out.trim();
     if out.contains("Host key verification failed") {
         format!("{out}\nConnect once in an SSH tab to accept the host key, then try again.")
+    } else if out.contains("stdio forwarding failed") {
+        format!("{out}\nThe SSH gateway could not connect to this host and port.")
     } else if out.is_empty() {
         "Connection closed".into()
     } else {
@@ -435,15 +518,15 @@ mod tests {
         let settings = Settings::default();
         let mut s = Session::new(Protocol::Ssh);
         s.host = "-oProxyCommand=touch /tmp/x".into();
-        assert!(build(&s, &settings).is_err());
+        assert!(build(&s, &settings, &[]).is_err());
         s.host = "host".into();
         s.user = "-oProxyCommand=x".into();
-        assert!(build(&s, &settings).is_err());
+        assert!(build(&s, &settings, &[]).is_err());
         s.user = "bob".into();
-        assert!(build(&s, &settings).is_ok());
+        assert!(build(&s, &settings, &[]).is_ok());
         s.protocol = Protocol::Mosh;
         s.host = "-x".into();
-        assert!(build(&s, &settings).is_err());
+        assert!(build(&s, &settings, &[]).is_err());
     }
 
     #[test]
@@ -482,7 +565,8 @@ mod tests {
         ];
         s.agent_forward = true;
         s.extra_args = "-o 'StrictHostKeyChecking accept-new'".into();
-        let Launch::Pty { program, args, .. } = build(&s, &Settings::default()).unwrap() else {
+        let Launch::Pty { program, args, .. } = build(&s, &Settings::default(), &[]).unwrap()
+        else {
             panic!()
         };
         assert_eq!(program, "ssh");
@@ -506,7 +590,7 @@ mod tests {
             ]
         );
         s.tunnels = vec!["X 1".into()];
-        assert!(build(&s, &Settings::default()).is_err());
+        assert!(build(&s, &Settings::default(), &[]).is_err());
     }
 
     #[test]
@@ -519,7 +603,8 @@ mod tests {
             host,
             port,
             autofill,
-        } = build(&s, &settings).unwrap()
+            gateway: None,
+        } = build(&s, &settings, &[]).unwrap()
         else {
             panic!()
         };
@@ -528,7 +613,7 @@ mod tests {
             ("router", 23, Some("admin"))
         );
         settings.use_system_telnet = true;
-        let Launch::Pty { program, args, .. } = build(&s, &settings).unwrap() else {
+        let Launch::Pty { program, args, .. } = build(&s, &settings, &[]).unwrap() else {
             panic!()
         };
         assert_eq!(
@@ -542,7 +627,8 @@ mod tests {
         let mut s = Session::new(Protocol::Mosh);
         s.host = "box".into();
         s.user = "bob".into();
-        let Launch::Pty { program, args, .. } = build(&s, &Settings::default()).unwrap() else {
+        let Launch::Pty { program, args, .. } = build(&s, &Settings::default(), &[]).unwrap()
+        else {
             panic!()
         };
         assert_eq!(
@@ -553,7 +639,7 @@ mod tests {
         s.port = 2222;
         s.private_key = "/home/bob/.ssh/id ed25519".into();
         s.extra_args = "--predict=always".into();
-        let Launch::Pty { args, .. } = build(&s, &Settings::default()).unwrap() else {
+        let Launch::Pty { args, .. } = build(&s, &Settings::default(), &[]).unwrap() else {
             panic!()
         };
         assert_eq!(
@@ -587,5 +673,120 @@ mod tests {
             ]
         );
         assert!(command_schedule("", true).is_empty());
+    }
+
+    fn telnet_via(gateway: &str) -> Session {
+        let mut s = Session::new(Protocol::Telnet);
+        s.host = "192.0.2.7".into();
+        s.gateway = gateway.into();
+        s.password = "device-secret".into();
+        s
+    }
+
+    fn gateway_of(s: &Session, sessions: &[Session]) -> Result<Gateway> {
+        match build(s, &Settings::default(), sessions)? {
+            Launch::Telnet { gateway, .. } => Ok(gateway.expect("a gateway")),
+            l => panic!("{l:?}"),
+        }
+    }
+
+    #[test]
+    fn telnet_without_a_gateway_connects_directly() {
+        let l = build(&telnet_via(""), &Settings::default(), &[]).unwrap();
+        assert!(matches!(l, Launch::Telnet { gateway: None, .. }), "{l:?}");
+    }
+
+    #[test]
+    fn telnet_through_an_unsaved_gateway() {
+        let g = gateway_of(&telnet_via("jump@gw.example.org:2200"), &[]).unwrap();
+        assert_eq!(
+            g.args,
+            [
+                "-o",
+                "LogLevel=ERROR",
+                "-o",
+                "ServerAliveInterval=30",
+                "-W",
+                "192.0.2.7:23",
+                "-p",
+                "2200",
+                "-l",
+                "jump",
+                "gw.example.org"
+            ]
+        );
+        assert_eq!(g.password, "", "the device's password is not the gateway's");
+    }
+
+    #[test]
+    fn telnet_gateway_uses_the_saved_ssh_session() {
+        let saved = |user: &str, port: u16, password: &str| {
+            let mut s = Session::new(Protocol::Ssh);
+            s.host = "GW.example.org".into();
+            (s.user, s.port, s.password) = (user.into(), port, password.into());
+            s.private_key = format!("/keys/{user}");
+            s
+        };
+        let mut rdp = saved("jump", 0, "wrong");
+        rdp.protocol = Protocol::Rdp;
+        let sessions = [
+            rdp,
+            saved("other", 0, "wrong"),
+            saved("jump", 2200, "wrong"),
+            saved("jump", 22, "right"),
+        ];
+        let g = gateway_of(&telnet_via("jump@gw.example.org"), &sessions).unwrap();
+        assert_eq!(g.password, "right");
+        assert!(g.args.windows(2).any(|a| a == ["-i", "/keys/jump"]));
+        // Without a user name, any saved login for the host will do.
+        let g = gateway_of(&telnet_via("gw.example.org:2200"), &sessions).unwrap();
+        assert_eq!(g.args.last().unwrap(), "GW.example.org");
+        assert!(g.args.windows(2).any(|a| a == ["-l", "jump"]));
+    }
+
+    #[test]
+    fn explains_a_device_the_gateway_cannot_reach() {
+        let why = explain_ssh_failure("stdio forwarding failed\n");
+        assert!(why.contains("gateway could not connect"), "{why}");
+    }
+
+    #[test]
+    fn telnet_gateway_with_ipv6_target() {
+        let mut s = telnet_via("gw");
+        s.host = "2001:db8::1".into();
+        let g = gateway_of(&s, &[]).unwrap();
+        assert!(g.args.contains(&"[2001:db8::1]:23".to_string()));
+    }
+
+    #[test]
+    fn unusable_gateways_are_refused() {
+        for bad in [
+            "-oProxyCommand=calc",
+            "telnet://gw",
+            "a@-oX=y",
+            "gw:port",
+            "@",
+        ] {
+            assert!(gateway_of(&telnet_via(bad), &[]).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_gateway_is_never_bypassed_by_the_system_telnet() {
+        let settings = Settings {
+            use_system_telnet: true,
+            ..Default::default()
+        };
+        let l = build(&telnet_via("gw"), &settings, &[]).unwrap();
+        assert!(
+            matches!(
+                l,
+                Launch::Telnet {
+                    gateway: Some(_),
+                    ..
+                }
+            ),
+            "{l:?}"
+        );
     }
 }

@@ -5,8 +5,9 @@
 //! Give an authorized_keys file as argument to accept those keys too, and
 //! `--keys-only` after it to refuse passwords.
 //! The "shell" echoes each line back, shows the terminal size, and ends on
-//! "exit".
+//! "exit". As a gateway (`ssh -W`, `ssh -J`) it connects to this computer only.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use russh::keys::PublicKey;
@@ -61,6 +62,7 @@ impl russh::server::Server for Server {
             authorized: self.authorized.clone(),
             line: String::new(),
             size: (0, 0),
+            forwarded: HashSet::new(),
         }
     }
 }
@@ -69,6 +71,8 @@ struct Shell {
     authorized: Arc<Vec<PublicKey>>,
     line: String,
     size: (u32, u32),
+    /// Channels passed on to another port, which the shell must leave alone.
+    forwarded: HashSet<ChannelId>,
 }
 
 impl Shell {
@@ -113,6 +117,38 @@ impl russh::server::Handler for Shell {
         _session: &mut Session,
     ) -> Result<(), Self::Error> {
         reply.accept().await;
+        Ok(())
+    }
+
+    async fn channel_open_direct_tcpip(
+        &mut self,
+        channel: Channel<Msg>,
+        host: &str,
+        port: u32,
+        _originator: &str,
+        _originator_port: u32,
+        reply: russh::server::ChannelOpenHandle,
+        _session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        eprintln!("gateway to {host}:{port}");
+        let port = u16::try_from(port).unwrap_or(0);
+        if host != "127.0.0.1" && host != "localhost" {
+            reply
+                .reject(russh::ChannelOpenFailure::AdministrativelyProhibited)
+                .await;
+            return Ok(());
+        }
+        match tokio::net::TcpStream::connect(("127.0.0.1", port)).await {
+            Ok(mut stream) => {
+                self.forwarded.insert(channel.id());
+                reply.accept().await;
+                tokio::spawn(async move {
+                    let mut channel = channel.into_stream();
+                    let _ = tokio::io::copy_bidirectional(&mut channel, &mut stream).await;
+                });
+            }
+            Err(_) => reply.reject(russh::ChannelOpenFailure::ConnectFailed).await,
+        }
         Ok(())
     }
 
@@ -161,6 +197,9 @@ impl russh::server::Handler for Shell {
         data: &[u8],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        if self.forwarded.contains(&channel) {
+            return Ok(());
+        }
         let mut out = Vec::new();
         for &b in data {
             match b {

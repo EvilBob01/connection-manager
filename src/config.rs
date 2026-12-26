@@ -147,6 +147,9 @@ pub struct Session {
     #[serde(skip_serializing_if = "String::is_empty")]
     password_enc: String,
     pub private_key: String,
+    /// Telnet: the SSH server to connect through, as `[user@]host[:port]`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub gateway: String,
     /// Extra command-line arguments, split shell-style.
     pub extra_args: String,
     /// Lines sent after connecting. `##D=<ms>` inserts a delay (GCM syntax).
