@@ -435,7 +435,9 @@ mod tests {
                 got.extend_from_slice(&buf[..n]);
             }
             s.write_all(b"\r\nwelcome\r\n").unwrap();
-            got
+            // Returned still open: on some Windows machines closing right after
+            // sending resets the connection before the client has read it all.
+            (got, s)
         });
 
         let (mut reader, mut writer, control) = connect("127.0.0.1", port, 100, 30).unwrap();
@@ -453,7 +455,7 @@ mod tests {
         }
         control.close();
 
-        let got = server.join().unwrap();
+        let (got, _open) = server.join().unwrap();
         let greeting = Protocol::greeting();
         assert!(got.starts_with(&greeting));
         let rest = &got[greeting.len()..];
