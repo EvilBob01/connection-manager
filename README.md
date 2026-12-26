@@ -30,9 +30,6 @@ What each version can do:
 | SFTP, tunnels, jump hosts, X11 | yes | no | no |
 | Import sessions | yes | no | no |
 
-This page describes the `main` branch. **Newer than release 0.6.0:** Telnet through an SSH gateway, and importing
-Telnet, serial and PowerShell sessions and `.mobaconf` files from MobaXterm.
-
 ## Background
 
 It started as a rewrite of [GNOME Connection Manager](https://github.com/kuthulux/gnome-connection-manager)
@@ -235,9 +232,9 @@ The packages are built against glibc 2.28, so they install on Debian 10+, Ubuntu
 RHEL/Rocky/Alma 8+, Fedora and openSUSE Leap 15+ (x86_64).
 
 ```sh
-sudo apt install ./connection-manager_0.6.0-1_amd64.deb     # Debian, Ubuntu
-sudo dnf install ./connection-manager-0.6.0-1.x86_64.rpm    # Fedora, RHEL
-sudo zypper install ./connection-manager-0.6.0-1.x86_64.rpm # openSUSE
+sudo apt install ./connection-manager_0.7.0-1_amd64.deb     # Debian, Ubuntu
+sudo dnf install ./connection-manager-0.7.0-1.x86_64.rpm    # Fedora, RHEL
+sudo zypper install ./connection-manager-0.7.0-1.x86_64.rpm # openSUSE
 ```
 
 `apt`/`dnf` also pull in what Connection Manager loads at run time (xkbcommon, OpenGL/EGL) and the recommended

@@ -1,6 +1,6 @@
 # Handoff
 
-For whoever (person or Claude session) works on this project next. Written 2026-12-23 at version 0.6.0.
+For whoever (person or Claude session) works on this project next. Written 2026-12-26 at version 0.7.0.
 Features, usage and the table of source files are in [README.md](README.md); this file has what is not there.
 Check the state below against GitHub before relying on it, and update or delete this file when it goes stale.
 
@@ -23,7 +23,8 @@ key file picker opens. All against the local test server described below.
 - Android: key logins, choosing a key file to the end, Telnet, a master password, long periods in the
   background, tablets, other keyboards than Gboard, a real SSH server.
 - Browser: a real SSH server, browsers other than Chromium, the relay on Windows.
-- Desktop: the `.rpm`, X11 forwarding on Windows.
+- Desktop: the `.rpm`, X11 forwarding on Windows, Telnet through a real SSH gateway to a real switch (tried
+  only against the local test server, on Windows).
 
 ## Next
 
