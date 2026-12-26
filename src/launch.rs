@@ -399,6 +399,8 @@ pub fn explain_ssh_failure(out: &str) -> String {
     let out = out.trim();
     if out.contains("Host key verification failed") {
         format!("{out}\nConnect once in an SSH tab to accept the host key, then try again.")
+    } else if out.contains("stdio forwarding failed") {
+        format!("{out}\nThe SSH gateway could not connect to this host and port.")
     } else if out.is_empty() {
         "Connection closed".into()
     } else {
@@ -740,6 +742,12 @@ mod tests {
         let g = gateway_of(&telnet_via("gw.example.org:2200"), &sessions).unwrap();
         assert_eq!(g.args.last().unwrap(), "GW.example.org");
         assert!(g.args.windows(2).any(|a| a == ["-l", "jump"]));
+    }
+
+    #[test]
+    fn explains_a_device_the_gateway_cannot_reach() {
+        let why = explain_ssh_failure("stdio forwarding failed\n");
+        assert!(why.contains("gateway could not connect"), "{why}");
     }
 
     #[test]

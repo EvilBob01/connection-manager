@@ -7,6 +7,7 @@
 //! The "shell" echoes each line back, shows the terminal size, and ends on
 //! "exit". As a gateway (`ssh -W`, `ssh -J`) it connects to this computer only.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use russh::keys::PublicKey;
@@ -61,6 +62,7 @@ impl russh::server::Server for Server {
             authorized: self.authorized.clone(),
             line: String::new(),
             size: (0, 0),
+            forwarded: HashSet::new(),
         }
     }
 }
@@ -69,6 +71,8 @@ struct Shell {
     authorized: Arc<Vec<PublicKey>>,
     line: String,
     size: (u32, u32),
+    /// Channels passed on to another port, which the shell must leave alone.
+    forwarded: HashSet<ChannelId>,
 }
 
 impl Shell {
@@ -136,6 +140,7 @@ impl russh::server::Handler for Shell {
         }
         match tokio::net::TcpStream::connect(("127.0.0.1", port)).await {
             Ok(mut stream) => {
+                self.forwarded.insert(channel.id());
                 reply.accept().await;
                 tokio::spawn(async move {
                     let mut channel = channel.into_stream();
@@ -192,6 +197,9 @@ impl russh::server::Handler for Shell {
         data: &[u8],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        if self.forwarded.contains(&channel) {
+            return Ok(());
+        }
         let mut out = Vec::new();
         for &b in data {
             match b {
