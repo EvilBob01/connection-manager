@@ -1,7 +1,39 @@
 # Connection Manager
 
-A tabbed connection manager for **Linux and Windows** in the style of MobaXterm, written in Rust with
-[egui](https://github.com/emilk/egui). It builds to a single binary with no Python, GTK or `expect` needed.
+A tabbed connection manager for **Linux and Windows** in the style of MobaXterm, with smaller versions for
+**Android** and the **web browser**. It is written in Rust with [egui](https://github.com/emilk/egui) and builds
+to a single binary with no Python, GTK or `expect` needed.
+
+![Saved sessions on the left; two SSH terminals and a Telnet switch side by side](docs/images/main.png)
+
+## Install
+
+Download the latest version from the [releases page](https://github.com/EvilBob01/connection-manager/releases/latest):
+
+| System | File |
+|---|---|
+| Windows 10/11 | `connection-manager-*-windows-x86_64.zip`: unpack it and run `connection-manager.exe` |
+| Debian, Ubuntu | `connection-manager_*_amd64.deb` |
+| Fedora, RHEL, openSUSE | `connection-manager-*.x86_64.rpm` |
+| Android 8.0 or later | `connection-manager-*-android.apk`; see [Android version](#android-version) |
+| Web browser | `connection-manager-web-*`; see [Browser version](#browser-version) |
+
+See [Packages](#packages) for the Linux install commands and [Building](#building) to compile it yourself.
+
+What each version can do:
+
+| | Linux, Windows | Android | Browser |
+|---|---|---|---|
+| SSH and Telnet | yes | yes | yes, through a relay |
+| Telnet through an SSH gateway | yes | no | no |
+| Mosh, serial, RDP, VNC, local shell | yes | no | no |
+| SFTP, tunnels, jump hosts, X11 | yes | no | no |
+| Import sessions | yes | no | no |
+
+This page describes the `main` branch. **Newer than release 0.6.0:** Telnet through an SSH gateway, and importing
+Telnet, serial and PowerShell sessions and `.mobaconf` files from MobaXterm.
+
+## Background
 
 It started as a rewrite of [GNOME Connection Manager](https://github.com/kuthulux/gnome-connection-manager)
 (and was called *gcm-rs* up to version 0.1.0); it can still import that app's sessions.
@@ -11,6 +43,11 @@ to `connection-manager`, and `gcm.toml` becomes `config.toml`; saved passwords a
 carry over. The package and command are now `connection-manager`, so remove the old `gcm-rs` package.
 
 ## Features
+
+| | |
+|---|---|
+| ![MultiExec: typing goes to three terminals at once](docs/images/multiexec.png) | ![The session editor with a Telnet session behind an SSH gateway](docs/images/session-editor.png) |
+| **MultiExec** types in several terminals at once | **Session editor**, here Telnet through an SSH gateway |
 
 - **Session tree**: saved sessions in nested folders (`prod/web`), with a filter box, double-click to
   connect, and right-click to edit, duplicate or delete.
@@ -82,6 +119,8 @@ carry over. The package and command are now `connection-manager`, so remove the 
 *Session → Import sessions* (or *Import…* on the start screen) shows what it found before adding anything.
 Sessions already in your list (same name, folder, host, port and user) are left alone, so importing again is
 safe. Anything that can't be imported is listed with the reason.
+
+![The import dialog: 20 new sessions to import, 2 entries cannot be imported](docs/images/import.png)
 
 | Source | What is read |
 |---|---|
@@ -159,7 +198,7 @@ Each tunnel runs `ssh -N -o ExitOnForwardFailure=yes` with the chosen session's 
 instead of hanging. Without a keep-alive in the session, `ServerAliveInterval=30` is added so a dead link
 shows up as failed. Passwords use the same askpass helper as SFTP.
 
-- A local or SOCKS tunnel counts as **up** once its port is listening. the app checks whether the port is
+- A local or SOCKS tunnel counts as **up** once its port is listening. The app checks whether the port is
   free before starting, so a clash fails straight away. A remote tunnel counts as up once ssh has stayed
   connected for three seconds.
 - Tunnels stop when the app exits. That also holds if it is killed or crashes: on Linux the kernel signals
@@ -206,11 +245,11 @@ OpenSSH client. Telnet, FreeRDP, a VNC viewer and CJK fonts are optional extras 
 
 Where to get them:
 
-- **From CI**: every push builds both packages. They're in the *connection-manager-packages* artifact of the workflow
+- **From CI**: every push to `main` and every pull request builds both packages. They're in the *connection-manager-packages* artifact of the workflow
   run.
 - **Releases**: to release, change `version` in `Cargo.toml` and push to `main`. Once CI passes, a version
   that has no tag yet is built, tagged `v<version>` and published as a GitHub release with the packages,
-  the Windows `.zip` and the browser version attached. Other commits release nothing.
+  the Windows `.zip`, the browser version and the Android `.apk` attached. Other commits release nothing.
 - **Build them yourself**:
 
   ```sh
@@ -289,6 +328,7 @@ same machine (`ps`), so on shared machines leave `/p:{password}` out and type it
 ## Not yet
 
 - Telnet through an SSH gateway in the browser and Android versions.
+- Sessions that move between devices: proposed in [docs/hub-design.md](docs/hub-design.md), nothing built.
 
 ## Browser version
 
@@ -312,13 +352,18 @@ the page can change it, so only use a copy you trust.
   `.ppk`). They are kept like passwords, encrypted in the browser's storage; a key's passphrase is not saved
   but asked for on each connection. Choose a key in the session, or leave it on *Automatic* to try the first
   three saved keys (ones with a passphrase only if the server takes no passwords).
-- Not available: agent logins, jump hosts and extra ssh options, SFTP, tunnels, X11, session logs,
+- Not available: agent logins, jump hosts, SSH gateways for Telnet, extra ssh options, SFTP, tunnels, X11, session logs,
   file import, and the other session types.
 
-To build it, run `web/build.sh`. `cargo run -p connection-manager-relay --example test_sshd` starts a
+To build it, run `web/build.sh`; it needs `clang` (on Windows: `winget install LLVM.LLVM`, then add
+`C:\Program Files\LLVM\bin` to `PATH`). `cargo run -p connection-manager-relay --example test_sshd` starts a
 local-only test server to try it against.
 
 ## Android version
+
+<img src="docs/images/phone-sessions.png" width="260" alt="The session list in the phone layout"> <img src="docs/images/phone-terminal.png" width="260" alt="A terminal in the phone layout with its row of extra keys">
+
+*The phone layout, shown in a desktop window.*
 
 A native app with SSH (password and key logins) and Telnet built in. It connects directly, so it needs no
 relay. Android 8.0 or later, on 64-bit ARM phones and tablets.
@@ -334,7 +379,7 @@ Settings, passwords and keys are stored in the app's private folder, encrypted a
 left out of Android's backups. A master password protects them if someone gets into the phone itself.
 Android may stop the app some time after you leave it, which closes its connections.
 
-Not in it yet: SFTP, tunnels, jump hosts, session import.
+Not in it yet: SFTP, tunnels, jump hosts, SSH gateways for Telnet, session import.
 
 To build it, install a JDK and the Android SDK (platform, build-tools, NDK), then:
 
@@ -358,9 +403,11 @@ when the repository has the secrets `ANDROID_KEYSTORE_BASE64` (the keystore file
 | `src/app/sidebar.rs` | Session tree, SFTP pane, tunnels pane, start screen |
 | `src/app/dialogs.rs` | Dialogs: session editor, settings, tunnels, import, confirmations |
 | `src/app/tabs.rs` | Terminal tabs: titles, tab menu, closing |
+| `src/app/keys.rs` | Browser and Android versions: the window with the saved SSH keys |
 | `src/app/icons.rs` | Colour icons and the toolbar/icon buttons built from them |
 | `src/app/theme.rs` | Light and dark themes: button shapes, colours, spacing |
 | `src/terminal.rs` | Terminal widget: PTY/serial I/O, rendering, keyboard and mouse |
+| `src/telnet.rs` | Built-in Telnet client, over TCP or through `ssh -W` |
 | `src/sftp.rs` | SFTP browser: drives the system `sftp`, file table |
 | `src/tunnel.rs` | Tunnel manager: saved forwards, `ssh -N` processes, status |
 | `src/sessionlog.rs` | Session logs: escape-code stripping, log files |
@@ -380,10 +427,11 @@ when the repository has the secrets `ANDROID_KEYSTORE_BASE64` (the keystore file
 | `web/` | The web page and its build script |
 | `vendor/alacritty_terminal/` | alacritty_terminal, patched to build for the browser and Android |
 | `build.rs` | Embeds the icon and version details in the Windows `.exe`; sets the `lite` and `mobile` cfgs |
+| `docs/` | Design notes and the pictures on this page |
 | `tools/make_icons.py` | Regenerates `assets/icons/` from [Lucide](https://lucide.dev) (`npm pack lucide-static`) |
 
-`cargo test` covers argument building, quick-connect parsing, key encoding, autofill, config round-trips
-and GCM import (checked against output from the original `pyAES.py`). Where OpenSSH's `sftp-server` is
+`cargo test` covers argument building, quick-connect parsing, key encoding, autofill, config round-trips,
+Telnet, and the MobaXterm, PuTTY and GCM imports (GCM's checked against output from the original `pyAES.py`). Where OpenSSH's `sftp-server` is
 installed it also runs a full SFTP session (list, cd, upload, download, mkdir, rename, delete, errors)
 against a local server, with no network involved.
 

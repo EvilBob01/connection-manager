@@ -565,20 +565,27 @@ fn session_form(
         .spacing([12.0, 6.0])
         .show(ui, |ui| {
             ui.label("Type");
-            ui.horizontal_wrapped(|ui| {
-                for p in Protocol::ALL
-                    .into_iter()
-                    .filter(|p| !LITE || matches!(p, Protocol::Ssh | Protocol::Telnet))
-                {
-                    let on = s.protocol == p;
-                    let b = egui::Button::image_and_text(
-                        icons::image(icons::protocol(p), 18.0),
-                        p.label(),
-                    )
-                    .selected(on);
-                    if ui.add(b).clicked() {
-                        s.protocol = p;
-                    }
+            // Rows of our own: a grid cell does not grow for wrapped lines, so
+            // the next field would cover them.
+            let protocols: Vec<Protocol> = Protocol::ALL
+                .into_iter()
+                .filter(|p| !LITE || matches!(p, Protocol::Ssh | Protocol::Telnet))
+                .collect();
+            ui.vertical(|ui| {
+                for row in protocols.chunks(4) {
+                    ui.horizontal(|ui| {
+                        for &p in row {
+                            let on = s.protocol == p;
+                            let b = egui::Button::image_and_text(
+                                icons::image(icons::protocol(p), 18.0),
+                                p.label(),
+                            )
+                            .selected(on);
+                            if ui.add(b).clicked() {
+                                s.protocol = p;
+                            }
+                        }
+                    });
                 }
             });
             ui.end_row();
