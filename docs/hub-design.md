@@ -1,179 +1,163 @@
-# Design: sessions that move between devices
+# Design: the hub
 
-Status: **proposal, nothing built.** Written 2026-12-24 at version 0.6.0. Decisions still open are at the end.
+Status: **not finished, nothing built.** Written 2026-12-26 at version 0.7.0. It replaces the design of
+2026-12-24, which described a different hub: one person's own machine, reached over SSH.
 
-## Goal
+Do not start building before the owner has approved this document. Each part says where it comes from:
 
-Start something in a terminal on the desktop, pick it up on the phone or in a browser, and find it exactly as
-it was, still running. The saved session list is the same everywhere. No Google (or other) account is needed.
+- **Decided:** the owner said so.
+- **Proposed:** a suggestion the owner has not confirmed.
+- **Open:** a question for the owner, listed at the end.
 
-Not a goal: moving a running session from one hub to another, or surviving a restart of the hub's machine.
+## What it is (decided)
 
-## The idea
+The hub is a server program that people install on their own network. Only Connection Manager talks to it. It is:
 
-An SSH connection belongs to the device that opened it, and ends with it. So a third machine, the **hub**, opens
-the connection and keeps it; devices attach to the hub and leave again.
+- a **bastion host**: the app reaches remote systems through it, as through a jump host, with SSH, Telnet or any
+  other connection type the app supports;
+- **session sync and backup**: after connecting to the hub, a user's saved sessions are the same on all their
+  devices, and the hub keeps a copy;
+- an **SFTP relay**: file transfers go through it too;
+- a place where **terminals keep running**, so work started on the desktop can be picked up on the phone or in a
+  browser.
 
 ```
-desktop ──┐                      ┌── ssh ──── server A
-phone   ──┼── hub (holds the  ───┼── telnet ─ switch B
-browser ──┘    terminals)        └── serial ─ console C
+Connection Manager              Hub                     Remote systems
+desktop ──┐              ┌─────────────────┐         ┌── SSH, SFTP
+phone   ──┼─ encrypted ──┤ accounts        ├─────────┼── Telnet
+browser ──┘              │ saved sessions  │         └── RDP, VNC
+                         │ open terminals  │
+                         └─────────────────┘
 ```
 
-One program, `connection-manager-hub`, serves two cases:
+It is public software: anyone may install a hub on any network, for themselves or for a team.
 
-- **Dedicated hub:** a Linux machine that is always on. The one to rely on.
-- **Desktop hub:** the same program beside the desktop app, for sessions started there. It ends when the PC
-  sleeps or shuts down.
+## Rules (decided)
 
-Phones are not hubs: Android stops background apps, and it would drain the battery.
+1. **Many users.** Everyone has their own account and adds whatever devices they want to it.
+2. **Strong authentication**, in the hub and in the app. The method is open.
+3. **No SSH login to the hub.** The hub is not an SSH server. Whether its machine also runs one does not matter to it.
+4. **No limits on destinations.** The hub does not restrict where its users connect. The login of the remote
+   system decides who gets in.
+5. **Chosen per session: keep running, or private.** Keeping it running is the default.
 
-Connections between devices add ways to *reach* a session. They do not keep it alive: it ends if its hub goes
-off. A new session therefore starts on the first of these that is available:
+| | Keep running (default) | Private |
+|---|---|---|
+| Who opens the connection | The hub | The app, through the hub |
+| Device disconnects | The session goes on | The session ends |
+| Continue on another device | Yes | No |
+| Hub can see the contents | Yes, including the login used | Not for SSH; see below |
 
-1. the dedicated hub,
-2. a desktop hub,
-3. the device itself, as today.
+**Private does not hide everything.** The hub passes the bytes on as they are, so it cannot read SSH or SFTP. It can
+read whatever has no encryption of its own: Telnet always, and VNC often. The app should say so when a Telnet
+session is marked private.
 
-A session marked **Never use a hub** always starts on the device itself.
+**RDP, VNC and SFTP** (proposed) always pass through, whatever the setting, so they end with the device.
 
-### Why not only tmux
+## Not goals (proposed)
 
-tmux on a hub does much of this today, and is a good way to try the idea: an SSH session to the hub with the
-startup command `tmux new-session -A -s main`. Our own hub adds one tab per session, native scrollback and
-selection, serial ports, a Windows hub, and a list of running sessions in the app.
+- Moving a running session from one hub to another, or surviving a restart of the hub's machine.
+- Shells on the hub's own machine: an account on the hub is not an account on that machine.
+- Sharing sessions between users.
 
 ## Security
 
-A hub can open terminals on every server it knows, so this decides whether the design is acceptable.
+**Whoever administers a hub can see the sessions it keeps running**, including passwords typed in them. This cannot
+be avoided if a session is to outlive the device. The documentation and the app must say so plainly, because people
+will use hubs run by somebody else.
 
-- **The hub sees everything** in the terminals it holds: keystrokes, output, passwords typed. This cannot be
-  avoided if a session is to outlive the device. Whoever controls the hub controls those sessions. Run it on a
-  machine trusted as much as the desktop.
-- **No new open port.** Stage 1 goes through the hub's SSH server; stage 2 accepts only paired devices.
-- **The hub stores no passwords.** One that a device sends to open a session is used once, kept in memory only,
-  and never logged. SSH keys are the hub's own (`~/.ssh`, or an agent).
-- **Never use a hub** is per session, checked by the device, for systems whose rules do not allow a machine in
-  between. The hub cannot know what a device has marked, so it also has its own list of hosts it refuses. Per
-  folder comes later: a folder is only a name on each session today, with nowhere to keep a setting.
-- **Lost device:** remove it on any hub. A hub that is offline goes on accepting the device until it is told, so
-  the interface must show which hubs have confirmed the removal.
-- Attached devices are shown in the terminal, so nobody watches unnoticed.
+**A hub is a way into the network it is on**, for everyone with an account. That is its purpose, and follows from
+rule 4. It includes services on the hub's own machine that accept local connections without a login. The
+installation guide must say so, so that whoever installs a hub can decide where to put it and use a firewall.
 
-## Stage 1: a Linux hub, over SSH
+Proposed:
 
-The useful part, and independent of everything after it.
+- **One encrypted port** (TLS) for everything. The app checks the hub's identity and warns if it changes.
+- **Saved passwords and keys are encrypted on the device** before they are synced, so the hub's copy is unreadable
+  to the hub and in its backups. The consequence: if the user loses the secret that decrypts them, nobody can
+  recover them. A login used for a session that keeps running must still be given to the hub: it is kept in memory
+  only, and never logged.
+- **SSH keys stay on the device** where possible: the hub passes the server's challenge to the app, which signs it,
+  as an SSH agent does.
+- **A log** of who connected to what and when, for the administrator. Never what was typed or shown.
+- **Failed logins are slowed down**, as hubs will be reachable from the internet.
+- **A lost device** can be removed by its user, which ends its access at once.
+- **Attached devices are shown** in the terminal, so nobody watches unnoticed.
+- **The browser version** is a weaker case: its code comes from a web server, and whoever controls that can change
+  it. If the hub serves the page, encryption on the device does not protect against the hub's administrator.
 
-**Reaching it.** The app makes an SSH connection to the hub and runs `connection-manager-hub attach` instead of a
-shell. That command passes frames between its standard input and output and the user's hub process, through a
-Unix socket only that user can open. It starts the hub process if none is running, as tmux does. Login, encryption
-and host keys are those of SSH, which every version of the app has. To reach the hub from outside, use an existing
-VPN; the browser version uses the present relay, with only the hub in its `--allow` list.
+## How it could work (proposed)
 
-**Holding terminals.** For each session the hub keeps the connection and a copy of the terminal state
-(`alacritty_terminal`, as in the app, without drawing). On attach it sends that state as ordinary terminal output:
-scrollback, screen, cursor, modes. After that it passes output on as it comes. Replaying the last bytes instead
-would be simpler, but breaks full-screen programs and any cut-off escape code.
+**Starting point.** `relay/` is already a small server for Linux and Windows that accepts WebSocket connections and
+opens connections to other systems. Private sessions are close to what it does. It has no accounts, no storage and
+only one shared token, and it allows only listed destinations.
 
-**Logging in to servers.** The hub runs the system's `ssh`, as the desktop app does on Linux, so the hub's own
-`~/.ssh/config`, keys and `known_hosts` apply. Old equipment that needs outdated algorithms is set up there once.
-A session's key file is a path on the device and means nothing on the hub, so it is not sent.
+**Connection.** WebSocket over TLS, because browsers can use nothing simpler, and the relay has it. One connection
+per device carries the login, the sync and any number of sessions.
 
-**Only the hub answers the terminal.** Programs ask the terminal things (cursor position, colours, size) and
-`Listener` in `src/terminal.rs` writes the replies to the session. With several devices attached each would
-reply, and the extra replies would arrive as typed text. A terminal attached to a hub must therefore not reply.
-The same goes for filling in saved passwords and for startup commands: the hub does them, once per session.
+**Private sessions.** The hub opens a TCP connection and copies bytes. The desktop app runs the system's `ssh`,
+`sftp`, `mstsc` and so on, which need a way to the hub: a small helper as `ProxyCommand` for the SSH family, and a
+port on the local computer for the rest. The browser and Android versions have SSH built in and can use the
+connection directly.
 
-**Coming back.** A device that loses its connection, as Android does in the background, attaches again by itself
-when it can, and gets a fresh copy of the state. Startup commands do not run again.
+**Sessions that keep running.** The hub makes the connection and keeps a copy of the terminal state
+(`alacritty_terminal`, as in the app, without drawing).
 
-**Several devices at once** see the same terminal and can all type. Its size follows the device used last; the
-others show it with a margin, or scrolled.
+- *Attaching:* it sends that state as ordinary terminal output (scrollback, screen, cursor, modes), then new output
+  as it comes. Replaying the last bytes instead would be simpler, but breaks full-screen programs.
+- *Only the hub answers the terminal.* Programs ask for things such as the cursor position, and `Listener` in
+  `src/terminal.rs` writes the replies. If every attached device replied, the extra replies would arrive as typed
+  text. Filling in saved passwords and running startup commands also happen once per session, not per device.
+- *Several devices of one user* see the same terminal and can all type. Its size follows the device used last.
+- *A slow device* must not hold up the rest: each has a limited queue, and one that falls behind gets the state
+  again.
+- *A lost connection* is made again by the app, without running startup commands again.
 
-**A slow device** must not hold up the rest: each has a limited queue, and one that falls behind gets a fresh copy
-of the state.
+**SSH from the hub** has to keep users apart: each needs their own known host keys, and one shared `~/.ssh` will not
+do. The built-in client (`src/remote/ssh.rs`, russh) fits that better than the system's `ssh`, but may lack the
+outdated algorithms that old switches need. Test this early.
 
-**Messages** (length-prefixed; the first gives the protocol version, and unknown ones are ignored):
+**Sync.** Sessions, folders and snippets are synced; settings that belong to a device (font size, paths, commands)
+are not. Each entry has a time of last change: the newest wins, and the replaced version is kept for 30 days.
+Deleted entries leave a marker, or an old device would bring them back. `Session` already has a random `id` that
+survives renaming. The file format needs a version number, and older versions of the app must not lose data they do
+not know. The app keeps working from its own copy when the hub cannot be reached.
 
-| From the device | From the hub |
-|---|---|
-| `Hello`, `List` | `Hello`, `Sessions` |
-| `Open` (session, size), `Attach` (id, size) | `Attached` (id), `State`, `Output` |
-| `Input`, `Resize` | `Resized`, `Devices` |
-| `Detach`, `Close` | `Exited`, `Error` |
+**In the code.** `config.rs`, `telnet.rs` and parts of `launch.rs` and `terminal.rs` have to move to a library crate
+that does not need egui, so the hub can use them on a machine without a display. In the app, a session on the hub is
+one more version of the `Backend` trait in `src/terminal.rs`.
 
-**In the code.** `src/terminal.rs` has a `Backend` trait with PTY, serial, Telnet and russh versions; a hub session
-is one more. The larger job comes first: `config.rs`, `launch.rs` and `telnet.rs` must move to a library crate that
-does not need egui, so the hub can use them on a machine without a display. So must the parts of `terminal.rs`
-that the hub shares: `Feeder`, `Listener` and the password prompts, which hold an `egui::Context` today.
-On the desktop the connection to the hub is the system's `ssh` with pipes, not a PTY, which would alter the
-messages; `background_ssh` in `launch.rs` already passes saved passwords that way. In the Android and browser
-versions `src/remote/ssh.rs` can only start a shell so far, and must learn to run a command.
+**In the app.** Settings: the hub's address and the login. Session editor: *Keep running* or *Private*. Session
+list: a **Running** group with what is open on the hub. Closing a tab detaches; ending the session is a separate
+action, and says so.
 
-**In the app.** Settings: which saved session is the hub. Session list: a **Running** group with what is open on
-the hub; tap to continue. Closing a tab detaches; ending the session is a separate action, and says so.
+**Installing.** A native package or a single program, for Linux and Windows. No containers.
 
-**Done when:** a job started on the desktop is continued on the phone and in the browser; turning off the first
-device's network does not disturb it; `vim` and `htop` look right after attaching from a smaller screen; a server
-without anything installed works; a switch or router, over SSH and over Telnet, stays in its configuration mode
-across a move; with two devices attached, a cursor position request gets exactly one reply.
+## Ways considered
 
-## Stage 2: paired devices, desktop hub
-
-Direct connections, without a VPN or an SSH server on the hub. That also makes the Windows desktop a hub.
-
-**Transport:** [iroh](https://iroh.computer/blog/v1) (Rust, MIT or Apache-2.0; 1.0 since June 2026). Devices are
-addressed by public key, connect directly where the network allows it, and otherwise through a relay that sees only
-encrypted traffic. It compiles to WebAssembly; browsers always go through a relay.
-
-Bundling WireGuard was considered and rejected: browsers cannot use it, Android normally allows one VPN at a time
-(ours would push out the owner's), and it does not find devices or get through home routers by itself.
-
-**Pairing.** Each device makes its own key. The hub shows a QR code, and the same as text to paste, with its public
-key and a one-time secret valid for two minutes. The new device connects and proves it has the secret; the hub
-shows its name and asks for confirmation, then remembers its key.
-
-**Relays.** The iroh project runs public ones, and `iroh-relay` can be run by oneself. A relay learns the
-addresses and public keys of devices and when they connect, not what they say.
-
-**Try before committing**, in a throwaway program: the Motorola on mobile data, a browser and the PC, for connection
-time, share of direct connections, battery use, size added to the `.apk` and `.wasm`, and a self-run relay. If it
-disappoints, stage 1 with a VPN remains.
-
-## Stage 3: the same session list everywhere
-
-- Synced: sessions, folders, snippets. Not synced: settings that belong to a device (font size, paths, commands).
-- Passwords and SSH keys only if turned on, per device.
-- Each entry gets a time of last change; the newest wins, and the replaced version is kept for 30 days. Deleted
-  entries leave a marker, or an old device would bring them back.
-- Devices sync directly over stage 2. Both must be on at the same time, which the dedicated hub solves: it keeps a
-  copy, without passwords.
-- `Session` already has a random `id` that stays the same when it is renamed. The file format needs a version
-  number and the change times; older versions of the app must not lose data they do not know.
+| | For | Against | |
+|---|---|---|---|
+| Keep every session on the hub | Any session can move between devices | The hub sees everything | Not chosen |
+| Only pass through | Simplest, and SSH stays unreadable to the hub | Sessions end with the device | Not chosen |
+| **Choose per session** | Both, where each fits | Both have to be built | **Decided** |
+| Log in through the machine's SSH server | Well-tested login, users kept apart by the system | The hub is not to depend on SSH | Rejected by the owner |
 
 ## Risks
 
 | Risk | Answer |
 |---|---|
-| The hub becomes the way into every server | Security section; stage 1 opens nothing new |
+| A mistake in our login or user separation exposes everybody's sessions | Use established libraries, keep that part small, test that one user cannot reach another's data, and have it reviewed before a release |
+| One user's load or a crash affects all | Limits per user; decide early whether each user gets a process |
 | Restoring the terminal state is subtly wrong | Compare the state before and after for recorded sessions (`vim`, `htop`, `less`, wide characters) |
-| systemd ends the hub process at logout | Check for it and explain `loginctl enable-linger` |
 | Upgrading the hub ends its sessions | Never upgrade by itself while sessions are open; say how many there are |
-| App and hub of different versions | Version in `Hello`; the hub supports the previous protocol version |
-
-## Order
-
-1. Library crate without egui. No visible change.
-2. Hub with SSH and Telnet, from the desktop.
-3. The same from Android and the browser. **Worth a release.**
-4. Serial and local shells on the hub.
-5. Trial of iroh, then stage 2.
-6. Stage 3.
+| App and hub of different versions | A protocol version at the start; the hub supports the previous one |
 
 ## Open questions for the owner
 
-1. *Answered:* the dedicated hub will be a Debian VM on the owner's own server; see [hub-setup.md](hub-setup.md).
-2. Is there already a VPN between the devices, for stage 1?
-3. Which systems must never go through a hub?
-4. Stage 2: is the iroh project's public relay acceptable, or only a self-run one?
-5. Stage 3: should passwords and keys sync at all?
+1. **Login:** which strong method? For example a password with a one-time code, passkeys, or a key per device.
+2. **Accounts:** who creates them: the administrator, an invitation, or anyone who signs up?
+3. **First version:** which parts come first: bastion, sync and backup, SFTP, or sessions that keep running?
+4. **Encrypted sync:** is it right that the hub cannot read saved passwords and keys, although a forgotten secret
+   then means they are lost?
+5. **Serial ports:** should the hub offer those of its own machine, and to whom?
+6. **The other proposals** above: is anything wrong?

@@ -1,7 +1,10 @@
-# Setting up a hub machine
+# Trying the idea with tmux
 
-A small Debian VM for the hub in [hub-design.md](hub-design.md). Until the hub program exists it runs tmux, which
-is enough to try the idea. The commands are for Proxmox and **have not been run yet**: check each result.
+A small Debian VM that keeps terminals running with tmux, to try that part of the hub in
+[hub-design.md](hub-design.md) before the program exists. This is a trial for one person, not how the hub will be
+installed: here you log in over SSH, while the hub will have its own accounts and connection.
+
+The commands are for Proxmox. Check each result.
 
 Replace what is in capitals, and agree the values with the owner before creating anything. This repository is
 public: do not write real addresses, host names or keys into it. Never put the hub on, or connect it to, a

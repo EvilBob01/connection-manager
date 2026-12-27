@@ -30,10 +30,12 @@ key file picker opens. All against the local test server described below.
 
 Nothing is being built. In this order:
 
-1. Sessions that move between devices: [docs/hub-design.md](docs/hub-design.md), proposed. It ends with questions
+1. The hub, a bastion and session sync server for many users: [docs/hub-design.md](docs/hub-design.md), rewritten
+   2026-12-26. The older design (one person's machine, reached over SSH) no longer applies. It ends with questions
    for the owner. Do not start building before the owner says so.
-2. The hub machine, [docs/hub-setup.md](docs/hub-setup.md), not created yet. Trying it with tmux first also tests
-   key logins from the phone on a real server.
+2. The tmux trial in [docs/hub-setup.md](docs/hub-setup.md). The VM exists since 2026-12-24 and tmux on it survives
+   a logout. Still to do: the owner's firewall rules and VPN, then the trial from the desktop and the phone, which
+   also tests key logins from the phone on a real server.
 3. The other items under *Not tested*.
 
 Ideas, none of them promised: SFTP, tunnels, jump hosts and session import in the browser and Android
@@ -48,8 +50,11 @@ versions; MobaXterm import of other shells and serial settings, which needs a sa
 - Saved data stays readable. `gcm-rs` strings inside the master-password key file, and the migration from
   the old `gcm-rs` config folder, are deliberate.
 - The Android build uses a plain shell script, not Gradle.
-- Sessions move between devices through a hub that is always on, a Debian VM (2026-12-24). It must also work for
-  switches and routers, where nothing can be installed, so tmux on each server is not enough.
+- Sessions move between devices through a hub that is always on (2026-12-24). It must also work for switches and
+  routers, where nothing can be installed, so tmux on each server is not enough.
+- The hub is public software for many users, with its own accounts and strong authentication. Only Connection
+  Manager talks to it, it is not an SSH server, and it does not limit where users connect (2026-12-26).
+- Each session either keeps running on the hub (the default) or is private and only passes through (2026-12-26).
 
 ## Rules
 

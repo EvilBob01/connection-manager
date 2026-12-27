@@ -325,7 +325,8 @@ same machine (`ps`), so on shared machines leave `/p:{password}` out and type it
 ## Not yet
 
 - Telnet through an SSH gateway in the browser and Android versions.
-- Sessions that move between devices: proposed in [docs/hub-design.md](docs/hub-design.md), nothing built.
+- A hub for several users: reach servers through it, sync saved sessions, and move open terminals between devices.
+  Being designed in [docs/hub-design.md](docs/hub-design.md), nothing built.
 
 ## Browser version
 
