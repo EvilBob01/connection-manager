@@ -106,10 +106,8 @@ installation guide must say so, so that whoever installs a hub can decide where 
 Proposed:
 
 - **One encrypted port** (TLS) for everything. The app checks the hub's identity and warns if it changes.
-- **Saved passwords and keys are encrypted on the device** before they are synced, so the hub's copy is unreadable
-  to the hub and in its backups. The consequence: if the user loses the secret that decrypts them, nobody can
-  recover them. A login used for a session that keeps running must still be given to the hub: it is kept in memory
-  only, and never logged.
+- **The login of a session that keeps running** has to be given to the hub, which makes the connection. It is kept
+  in memory only, never stored or logged.
 - **SSH keys stay on the device** where possible: the hub passes the server's challenge to the app, which signs it,
   as an SSH agent does.
 - **A log** of who connected to what and when, for the administrator. Never what was typed or shown.
@@ -165,6 +163,27 @@ action, and says so.
 
 **Installing.** A native package or a single program, for Linux and Windows. No containers.
 
+## Encrypted sync
+
+**Decided** (2026-12-28): saved passwords and keys are encrypted on the device before they are synced. Only the user's
+own devices can read them, not the hub, its administrator or anyone with its backups. If a user loses every device
+and the recovery key, they are lost.
+
+Proposed:
+
+- The rest of the session list is encrypted too, with names and addresses. The hub learns an address only when the
+  user connects to it.
+- The encryption key is random and not made from the login password, which the hub could see at login.
+- A new device gets the key when the user approves it on a device they already have, or enters the recovery key.
+- The recovery key is shown once at the start, and the app asks the user to confirm that it is saved.
+- An administrator's reset gives access to the account again, but not to the saved passwords. A device that is
+  still trusted can restore those.
+- Removing a device also changes the encryption key, so it cannot read later changes. What it already had, it may
+  still have: after a theft, the passwords on it should be changed.
+
+Considered: letting the hub read them, so that one break-in would expose everybody's logins; and not syncing them,
+which means entering each one again on every device.
+
 ## First version
 
 **Decided** (2026-12-28): everything at once. The first release of the hub has all its parts: accounts, sync and
@@ -209,7 +228,6 @@ Considered: bastion and sync first, or sessions that keep running first, each wi
 1. *Answered:* **login** with trusted devices; see *Logging in*.
 2. *Answered:* **accounts** by invitation; see *Accounts*.
 3. *Answered:* the **first version** has everything; see *First version*.
-4. **Encrypted sync:** is it right that the hub cannot read saved passwords and keys, although a forgotten secret
-   then means they are lost?
+4. *Answered:* **encrypted sync**, which the hub cannot read; see *Encrypted sync*.
 5. **Serial ports:** should the hub offer those of its own machine, and to whom?
 6. **The other proposals** above: is anything wrong?
