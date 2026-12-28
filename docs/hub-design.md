@@ -184,6 +184,23 @@ Proposed:
 Considered: letting the hub read them, so that one break-in would expose everybody's logins; and not syncing them,
 which means entering each one again on every device.
 
+## Serial ports
+
+**Decided** (2026-12-28): the hub offers serial ports of its own machine, for console cables to equipment beside it. An
+administrator turns on each port and chooses who may use it. This is the one exception to rule 4: a console often
+has no login of its own, so nothing else would decide who gets in.
+
+Proposed:
+
+- All ports are off until an administrator turns them on. A user sees only the ports they may use.
+- The administrator gives a port a name, such as the equipment it leads to, and its usual speed.
+- One user at a time. Another one is told who has it; an administrator can end that session.
+- Serial sessions always keep running on the hub, so *Private* is not offered: the hub sees the contents anyway.
+- Losing the permission ends the session at once.
+
+Considered: no serial ports on the hub; and every port open to every user, which could give anyone with an account
+control of the equipment.
+
 ## First version
 
 **Decided** (2026-12-28): everything at once. The first release of the hub has all its parts: accounts, sync and
@@ -229,5 +246,5 @@ Considered: bastion and sync first, or sessions that keep running first, each wi
 2. *Answered:* **accounts** by invitation; see *Accounts*.
 3. *Answered:* the **first version** has everything; see *First version*.
 4. *Answered:* **encrypted sync**, which the hub cannot read; see *Encrypted sync*.
-5. **Serial ports:** should the hub offer those of its own machine, and to whom?
+5. *Answered:* **serial ports**, turned on and assigned by an administrator; see *Serial ports*.
 6. **The other proposals** above: is anything wrong?
