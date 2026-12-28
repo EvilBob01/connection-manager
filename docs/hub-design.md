@@ -71,6 +71,22 @@ Proposed:
 Considered: a code at every login, which gets in the way of a phone that reconnects often; and passkeys, which
 resist phishing best, but are tied to a domain name that a hub on a private network may not have.
 
+## Accounts
+
+**Decided** (2026-12-28): by invitation. An administrator sends a one-time invitation, and the person sets their own
+password and code. An account opens the network the hub is on, so nobody can register without one.
+
+Proposed:
+
+- An invitation works once, for one person, and expires after a few days. The administrator can cancel it.
+- It is a link or QR code that also carries the hub's address and identity, so the app sets itself up and notices
+  a wrong hub.
+- The installer prints the first invitation, which makes the administrator's account. There is no default password.
+- An administrator can make others administrators, and can disable an account, which ends its sessions at once.
+
+Considered: accounts made by the administrator, who would then know the first password; and open sign-up, which
+would let strangers into the network of a hub on the internet.
+
 ## Not goals (proposed)
 
 - Moving a running session from one hub to another, or surviving a restart of the hub's machine.
@@ -171,7 +187,7 @@ action, and says so.
 ## Open questions for the owner
 
 1. *Answered:* **login** with trusted devices; see *Logging in*.
-2. **Accounts:** who creates them: the administrator, an invitation, or anyone who signs up?
+2. *Answered:* **accounts** by invitation; see *Accounts*.
 3. **First version:** which parts come first: bastion, sync and backup, SFTP, or sessions that keep running?
 4. **Encrypted sync:** is it right that the hub cannot read saved passwords and keys, although a forgotten secret
    then means they are lost?
