@@ -239,6 +239,41 @@ Considered: bastion and sync first, or sessions that keep running first, each wi
 | **Choose per session** | Both, where each fits | Both have to be built | **Decided** |
 | Log in through the machine's SSH server | Well-tested login, users kept apart by the system | The hub is not to depend on SSH | Rejected by the owner |
 
+## Existing tools
+
+**Decided** (2026-12-28): build the whole hub ourselves, and look at Termix for inspiration.
+
+Compared on 2026-12-28 from their documentation and some of their code. None of them was run.
+
+- [Termix](https://github.com/Termix-SSH/Termix) (Apache-2.0) comes closest: many users, invitations, trusted devices,
+  SSH, Telnet, RDP, VNC and SFTP, synced desktop and phone apps, and SSH sessions that survive a disconnect.
+- [Nexterm](https://github.com/gnmyt/Nexterm) (MIT) is similar and calls itself beta.
+- [Apache Guacamole](https://guacamole.apache.org/) and [Warpgate](https://github.com/warp-tech/warpgate) are gateways
+  without session sync.
+
+What we found in none of them, and so the reason for this hub: saved logins that the server cannot read, private
+sessions that it cannot read, and serial ports of the server's own machine. Ours is also a small native program.
+
+Ideas worth taking from Termix (proposed):
+
+- Each server is a separate account in the app, and data of two accounts never mixes.
+- When two devices change the same entry, the version that lost is kept in a list the user can see and restore from.
+- A session without a device attached ends after a time the administrator sets.
+- Removing a device or account also closes its open connections, within seconds.
+- Each entry of the log carries a hash of the one before it, so a changed or removed entry shows.
+
+Its published [security advisories](https://github.com/Termix-SSH/Termix/security/advisories) show what goes wrong in
+such a server. Each of these needs a test in ours:
+
+- one user reaching another's sessions, files or logins;
+- a removed device or administrator keeping access for a while;
+- a login step skipped through another way in, such as a WebSocket;
+- a server's host key accepted without asking;
+- web pages of others reaching a port that the desktop app opens on the local computer;
+- secrets written to a log or a command line.
+
+Take ideas, not code. Copying from Termix would bring in the conditions of its licence.
+
 ## Risks
 
 | Risk | Answer |

@@ -57,7 +57,8 @@ versions; MobaXterm import of other shells and serial settings, which needs a sa
 - Each session either keeps running on the hub (the default) or is private and only passes through (2026-12-26).
 - Hub, 2026-12-28: login with trusted devices (password and code once, then the device's own key); accounts by
   invitation; saved passwords and keys synced encrypted, unreadable to the hub; serial ports assigned by an
-  administrator; the first release has everything.
+  administrator; the first release has everything. Termix does much of this already; the owner chose to build our
+  own anyway and take ideas, not code, from it.
 
 ## Rules
 
