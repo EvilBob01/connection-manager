@@ -165,6 +165,26 @@ action, and says so.
 
 **Installing.** A native package or a single program, for Linux and Windows. No containers.
 
+## First version
+
+**Decided** (2026-12-28): everything at once. The first release of the hub has all its parts: accounts, sync and
+backup, bastion, SFTP relay, sessions that keep running and private ones. Nothing is released before that.
+
+Proposed: build it in this order, each step merged and tested by itself but not offered to users. What is hard to
+change later comes first, and problems show up before the end.
+
+1. Library crate without egui. No visible change.
+2. Encrypted connection, accounts, invitations, trusted devices.
+3. Private sessions: SSH, SFTP and Telnet, then RDP and VNC.
+4. Sync and backup.
+5. Sessions that keep running, from the desktop, then Android and the browser.
+6. Installation packages and guide, a security review, and a trial with a few real users. Then the release.
+
+Merging to `main` does not release anything by itself, but an ordinary app release made meanwhile would contain the
+unfinished parts. They must stay switched off, or on a branch, until step 6 is done.
+
+Considered: bastion and sync first, or sessions that keep running first, each with the rest in a second version.
+
 ## Ways considered
 
 | | For | Against | |
@@ -188,7 +208,7 @@ action, and says so.
 
 1. *Answered:* **login** with trusted devices; see *Logging in*.
 2. *Answered:* **accounts** by invitation; see *Accounts*.
-3. **First version:** which parts come first: bastion, sync and backup, SFTP, or sessions that keep running?
+3. *Answered:* the **first version** has everything; see *First version*.
 4. **Encrypted sync:** is it right that the hub cannot read saved passwords and keys, although a forgotten secret
    then means they are lost?
 5. **Serial ports:** should the hub offer those of its own machine, and to whom?
