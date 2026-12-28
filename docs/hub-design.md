@@ -35,7 +35,7 @@ It is public software: anyone may install a hub on any network, for themselves o
 ## Rules (decided)
 
 1. **Many users.** Everyone has their own account and adds whatever devices they want to it.
-2. **Strong authentication**, in the hub and in the app. The method is open.
+2. **Strong authentication**, in the hub and in the app, with trusted devices: see *Logging in*.
 3. **No SSH login to the hub.** The hub is not an SSH server. Whether its machine also runs one does not matter to it.
 4. **No limits on destinations.** The hub does not restrict where its users connect. The login of the remote
    system decides who gets in.
@@ -53,6 +53,23 @@ read whatever has no encryption of its own: Telnet always, and VNC often. The ap
 session is marked private.
 
 **RDP, VNC and SFTP** (proposed) always pass through, whatever the setting, so they end with the device.
+
+## Logging in
+
+**Decided** (2026-12-28): trusted devices. A new device logs in once with the user's password and a one-time code from
+an authenticator app. After that it uses a key of its own, so it can reconnect without asking.
+
+Proposed:
+
+- The device makes its key itself, and the private part never leaves it. The hub stores only the public part.
+- Users see a list of their devices and can remove one, which ends its access at once.
+- The app's master password can be required before the key is used, for a device that is lost while unlocked.
+- Browsers ask for password and code each time, unless the user chooses to trust that browser.
+- Each user gets one-time recovery codes at the start, and an administrator can reset a login.
+- The administrator can require a new code after a set number of days.
+
+Considered: a code at every login, which gets in the way of a phone that reconnects often; and passkeys, which
+resist phishing best, but are tied to a domain name that a hub on a private network may not have.
 
 ## Not goals (proposed)
 
@@ -81,7 +98,6 @@ Proposed:
   as an SSH agent does.
 - **A log** of who connected to what and when, for the administrator. Never what was typed or shown.
 - **Failed logins are slowed down**, as hubs will be reachable from the internet.
-- **A lost device** can be removed by its user, which ends its access at once.
 - **Attached devices are shown** in the terminal, so nobody watches unnoticed.
 - **The browser version** is a weaker case: its code comes from a web server, and whoever controls that can change
   it. If the hub serves the page, encryption on the device does not protect against the hub's administrator.
@@ -154,7 +170,7 @@ action, and says so.
 
 ## Open questions for the owner
 
-1. **Login:** which strong method? For example a password with a one-time code, passkeys, or a key per device.
+1. *Answered:* **login** with trusted devices; see *Logging in*.
 2. **Accounts:** who creates them: the administrator, an invitation, or anyone who signs up?
 3. **First version:** which parts come first: bastion, sync and backup, SFTP, or sessions that keep running?
 4. **Encrypted sync:** is it right that the hub cannot read saved passwords and keys, although a forgotten secret
