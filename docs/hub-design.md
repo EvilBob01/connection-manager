@@ -1,6 +1,7 @@
 # Design: the hub
 
-Status: **not finished, nothing built.** Written 2026-12-26 at version 0.7.0. It replaces the design of
+Status: **waiting for the owner's approval, nothing built.** Written 2026-12-26 at version 0.7.0, main decisions added
+2026-12-28. It replaces the design of
 2026-12-24, which described a different hub: one person's own machine, reached over SSH.
 
 Do not start building before the owner has approved this document. Each part says where it comes from:
@@ -25,8 +26,8 @@ The hub is a server program that people install on their own network. Only Conne
 Connection Manager              Hub                     Remote systems
 desktop ──┐              ┌─────────────────┐         ┌── SSH, SFTP
 phone   ──┼─ encrypted ──┤ accounts        ├─────────┼── Telnet
-browser ──┘              │ saved sessions  │         └── RDP, VNC
-                         │ open terminals  │
+browser ──┘              │ saved sessions  │         ├── RDP, VNC
+                         │ open terminals  │         └── serial consoles
                          └─────────────────┘
 ```
 
@@ -38,7 +39,7 @@ It is public software: anyone may install a hub on any network, for themselves o
 2. **Strong authentication**, in the hub and in the app, with trusted devices: see *Logging in*.
 3. **No SSH login to the hub.** The hub is not an SSH server. Whether its machine also runs one does not matter to it.
 4. **No limits on destinations.** The hub does not restrict where its users connect. The login of the remote
-   system decides who gets in.
+   system decides who gets in. The one exception is the hub's own serial ports: see *Serial ports*.
 5. **Chosen per session: keep running, or private.** Keeping it running is the default.
 
 | | Keep running (default) | Private |
@@ -52,7 +53,8 @@ It is public software: anyone may install a hub on any network, for themselves o
 read whatever has no encryption of its own: Telnet always, and VNC often. The app should say so when a Telnet
 session is marked private.
 
-**RDP, VNC and SFTP** (proposed) always pass through, whatever the setting, so they end with the device.
+**RDP, VNC and SFTP** (proposed) always pass through, whatever the setting, so they end with the device. The same goes
+for SSH sessions with tunnels or X11 forwarding, because those lead to programs on the device.
 
 ## Logging in
 
@@ -83,6 +85,9 @@ Proposed:
   a wrong hub.
 - The installer prints the first invitation, which makes the administrator's account. There is no default password.
 - An administrator can make others administrators, and can disable an account, which ends its sessions at once.
+- Administrators do all this in Connection Manager, on a page only they see. A command on the hub's own machine can
+  make a new administrator invitation, for when the only administrator is locked out.
+- The administrator can limit how many sessions a user keeps running, and for how long without a device attached.
 
 Considered: accounts made by the administrator, who would then know the first password; and open sign-up, which
 would let strangers into the network of a hub on the internet.
@@ -105,7 +110,9 @@ installation guide must say so, so that whoever installs a hub can decide where 
 
 Proposed:
 
-- **One encrypted port** (TLS) for everything. The app checks the hub's identity and warns if it changes.
+- **One encrypted port** (TLS) for everything. The app checks the hub's identity and warns if it changes. The desktop
+  and Android apps learn that identity from the invitation, so the hub can make its own certificate. A browser
+  accepts only a certificate it already trusts, so the browser version needs one from a recognised authority.
 - **The login of a session that keeps running** has to be given to the hub, which makes the connection. It is kept
   in memory only, never stored or logged.
 - **SSH keys stay on the device** where possible: the hub passes the server's challenge to the app, which signs it,
@@ -178,8 +185,8 @@ Proposed:
 - The recovery key is shown once at the start, and the app asks the user to confirm that it is saved.
 - An administrator's reset gives access to the account again, but not to the saved passwords. A device that is
   still trusted can restore those.
-- Removing a device also changes the encryption key, so it cannot read later changes. What it already had, it may
-  still have: after a theft, the passwords on it should be changed.
+- Removing a device also changes the encryption key, so it cannot read later changes; the other devices and the
+  recovery key go on working. What the removed device already had, it may still have: after a theft, the passwords on it should be changed.
 
 Considered: letting the hub read them, so that one break-in would expose everybody's logins; and not syncing them,
 which means entering each one again on every device.
@@ -204,7 +211,8 @@ control of the equipment.
 ## First version
 
 **Decided** (2026-12-28): everything at once. The first release of the hub has all its parts: accounts, sync and
-backup, bastion, SFTP relay, sessions that keep running and private ones. Nothing is released before that.
+backup, bastion, SFTP relay, sessions that keep running and private ones, and serial ports. Nothing is released
+before that.
 
 Proposed: build it in this order, each step merged and tested by itself but not offered to users. What is hard to
 change later comes first, and problems show up before the end.
@@ -214,10 +222,11 @@ change later comes first, and problems show up before the end.
 3. Private sessions: SSH, SFTP and Telnet, then RDP and VNC.
 4. Sync and backup.
 5. Sessions that keep running, from the desktop, then Android and the browser.
-6. Installation packages and guide, a security review, and a trial with a few real users. Then the release.
+6. Serial ports and their permissions.
+7. Installation packages and guide, a security review, and a trial with a few real users. Then the release.
 
 Merging to `main` does not release anything by itself, but an ordinary app release made meanwhile would contain the
-unfinished parts. They must stay switched off, or on a branch, until step 6 is done.
+unfinished parts. They must stay switched off, or on a branch, until step 7 is done.
 
 Considered: bastion and sync first, or sessions that keep running first, each with the rest in a second version.
 
@@ -247,4 +256,7 @@ Considered: bastion and sync first, or sessions that keep running first, each wi
 3. *Answered:* the **first version** has everything; see *First version*.
 4. *Answered:* **encrypted sync**, which the hub cannot read; see *Encrypted sync*.
 5. *Answered:* **serial ports**, turned on and assigned by an administrator; see *Serial ports*.
-6. **The other proposals** above: is anything wrong?
+6. **Several hubs, and none:** a hub reaches only what its own network reaches. Can one app use several hubs, say one
+   at work and one at home, and still connect directly without a hub? If so, each session needs to say which way it
+   goes, and which hub keeps it.
+7. **The other proposals** above: is anything wrong?
