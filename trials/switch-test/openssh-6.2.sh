@@ -10,7 +10,7 @@ if [ "$1" = build ]; then
   (cd openssl-1.0.2u && ./config --prefix="$old/ssl" no-shared no-asm && make -s depend && make -s && make -s install_sw) > ssl.log 2>&1 || { tail -30 ssl.log; exit 1; }
   # No sandbox: the one of 2013 does not know the system calls of today's libc.
   (cd openssh-6.2p2 && CFLAGS="-O1 -g -fcommon -w -std=gnu89" LIBS="-ldl -lpthread -lcrypt" ./configure --prefix="$old/ssh" \
-    --with-ssl-dir="$old/ssl" --with-sandbox=no --without-hardening && make -s && make -s install-nosysconf) > ssh.log 2>&1 || { tail -30 ssh.log; exit 1; }
+    --with-ssl-dir="$old/ssl" --with-sandbox=no --without-zlib-version-check && make -s && make -s install-nosysconf) > ssh.log 2>&1 || { tail -30 ssh.log; exit 1; }
   exit
 fi
 bin=$(realpath "$2")
