@@ -159,8 +159,9 @@ impl Overview {
     /// overview would make it valid.
     ///
     /// A thief can also have put a false overview into the chain, so that good
-    /// entries do not pass. The app then shows these to the user and encrypts
-    /// those they want to keep again, under the new key.
+    /// entries do not pass. So sort the entries with [`check`] first and do not
+    /// let the others hold up a removal. Afterwards show those to the user and
+    /// encrypt the ones they want to keep again, under the new key.
     pub fn of<'a>(
         chain: &Chain,
         previous: &Overview,

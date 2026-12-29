@@ -3,8 +3,11 @@
 //! else.
 //!
 //! Functions that write an entry return its bytes and leave the chain as it
-//! is. The entry counts once the hub has taken it: then pass the hub's chain
+//! is, except [`Chain::repair`]. The entry counts once the hub has taken it: then pass the hub's chain
 //! to [`Chain::update`]. If somebody else was faster, update and try again.
+//!
+//! Checking takes time and memory in proportion to the size of the chain, so
+//! whoever receives one has to limit its size before passing it in.
 
 use std::collections::BTreeSet;
 
@@ -123,6 +126,7 @@ struct SealedFor {
 #[derive(Clone)]
 struct KeyInfo {
     id: Hash,
+    by: By,
     overview: Hash,
     sealed: Vec<SealedFor>,
 }
@@ -338,6 +342,7 @@ impl State {
         sealed.push(sealed_for(&self.recovery.id, &key.recovery));
         self.keys.push(KeyInfo {
             id: key.id,
+            by: body.by,
             overview: key.overview,
             sealed,
         });
@@ -379,7 +384,10 @@ pub enum Update {
     /// Compare the devices and the recovery key with those before, and tell
     /// the user what has changed. This device may have been removed.
     Extended,
-    /// The recovery key started a new branch. Tell the user. List keys that
+    /// The recovery key started a new branch. Tell the user. **Compare the
+    /// devices with those before:** the repair may be older than a removal it
+    /// did not know of, and that device is then back. Ask about each one that
+    /// was not in the list before, and remove it again. List keys that
     /// were made only in the old branch are gone from this chain: get
     /// [`Chain::keys`] before the update, and encrypt entries that need them
     /// again.
@@ -525,6 +533,11 @@ impl Chain {
         &self.state.keys.last().expect("the first entry has one").id
     }
 
+    /// Who made the current list key.
+    pub fn key_by(&self) -> By {
+        self.state.keys.last().expect("the first entry has one").by
+    }
+
     /// `Overview::hash` of the list when the current list key was made.
     pub fn overview(&self) -> &Hash {
         &self
@@ -537,7 +550,8 @@ impl Chain {
 
     /// The list keys this device was given, the current one last. Fails if
     /// it is not a trusted device, or if whoever made the current key gave it
-    /// a useless one. Then remove that device, which makes a new key.
+    /// a useless one. Then remove that device ([`Chain::key_by`]), which makes
+    /// a new key.
     pub fn keys(&self, me: &DeviceKeys) -> Result<Vec<ListKey>> {
         if self.device(&me.id()).is_none() {
             return Err(Error::NotAllowed);
@@ -644,13 +658,16 @@ impl Chain {
     }
 
     /// Take the list back with the recovery key. `stay` are all devices that
-    /// are trusted from now on, chosen by the user, with the new one.
+    /// are trusted from now on, chosen by the user, with the new one. Update
+    /// from the hub first, so that the user chooses from the newest list.
     ///
     /// This changes the chain at once, unlike the other functions, because a
     /// signed repair is valid for ever: a hub could say that it failed and
     /// bring it out much later. So store this chain and keep sending it. The
     /// other side takes it even if its own has grown; if it answers
-    /// [`Error::Branch`], there was another repair, and one more settles it.
+    /// [`Error::Branch`], there was another repair, and the side that repairs
+    /// more often wins. If the recovery key was replaced there, only joining
+    /// again with the new one helps.
     ///
     /// A new device gets only the new list key here. Take the older ones from
     /// [`Chain::keys_with_recovery`] and encrypt the saved list again while

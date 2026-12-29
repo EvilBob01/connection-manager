@@ -530,8 +530,12 @@ fn a_useless_list_key_does_not_lock_the_user_out() {
     let stay = [app(&u.desktop, "Desktop"), app(&u.phone, "Phone")];
     let mut key = key_for(&u.chain, &stay);
     let useless = seal(&extra.0.receive(), &NOTHING, &ListKey::new()).unwrap();
-    key.devices[0].1 = useless.clone();
-    key.recovery = useless;
+    key.devices[0].1 = useless;
+    // This one can be opened, but is not the key that the entry names.
+    let s = &u.chain.state;
+    let recovery = u.recovery.public();
+    let place = place(&s.account, s.length, &s.last, &key.id, &recovery.id);
+    key.recovery = seal(&recovery.receive, &place, &ListKey::new()).unwrap();
     let change = Change::Remove {
         devices: vec![extra.id()],
         key,
@@ -540,6 +544,7 @@ fn a_useless_list_key_does_not_lock_the_user_out() {
     let entries = forge(&u.chain, by, change, &[&u.phone.0]);
     assert_eq!(u.chain.update(&entries), Ok(Update::Extended));
 
+    assert_eq!(u.chain.key_by(), by);
     // It is noticed, and the older key still opens the older entries.
     assert_eq!(u.chain.keys(&u.desktop).err(), Some(Error::Encryption));
     let recovered = u.chain.keys_with_recovery(&u.recovery);
@@ -620,8 +625,18 @@ fn the_largest_list_fits_and_a_larger_one_is_refused() {
     assert_eq!(added.err(), Some(Error::Invalid));
     stay.push(one_more);
     assert!(u.chain.repair(&u.recovery, &stay, NOTHING).is_err());
-    let huge = vec![0; MAX_ENTRY + 1];
-    refused(&u.chain, &with(&u.chain, huge), Error::Malformed);
+    // Refused for its size, before anybody looks at who signed it.
+    let stranger = DeviceKeys::new();
+    let change = Change::Add {
+        device: app(&stranger, &"x".repeat(MAX_ENTRY)),
+        sealed: seal(&stranger.0.receive(), &NOTHING, &ListKey::new()).unwrap(),
+    };
+    let by = By::Device(stranger.id());
+    let entries = forge(&u.chain, by, change, &[&stranger.0]);
+    refused(&u.chain, &entries, Error::Malformed);
+    u.chain.state.length = MAX_ENTRIES as u64;
+    let full = u.chain.repair(&u.recovery, &stay[..1], NOTHING);
+    assert_eq!(full.err(), Some(Error::Full));
 }
 
 #[test]
@@ -644,6 +659,23 @@ fn of_two_new_list_keys_at_once_the_second_is_made_again() {
     assert_eq!(again.err(), Some(Error::Invalid));
     let last = |keys: &DeviceKeys| u.chain.keys(keys).unwrap().pop().unwrap().id();
     assert_eq!(last(&u.phone), last(&u.desktop));
+}
+
+/// The phone was lost after the repair was signed, but before the others saw
+/// it. The recovery key counts, so the user has to be asked.
+#[test]
+fn a_late_repair_shows_which_devices_are_back() {
+    let mut u = user();
+    let stay = [app(&u.desktop, "Desktop"), app(&u.phone, "Phone")];
+    let late = repaired(&u.chain, &u.recovery, &stay);
+    push(&mut u.chain, |c| c.remove(&u.desktop, &[u.phone.id()], NOTHING));
+    let before = u.chain.devices().to_vec();
+    assert_eq!(u.chain.update(&late), Ok(Update::Repaired));
+    let back = u.chain.devices().iter().filter(|d| !before.contains(d));
+    let back: Vec<_> = back.map(|d| d.id).collect();
+    assert_eq!(back, [u.phone.id()]);
+    push(&mut u.chain, |c| c.remove(&u.desktop, &back, NOTHING));
+    assert_eq!(u.chain.clone().update(&late), Ok(Update::Behind));
 }
 
 /// A repair wins against a hub whose chain has grown in the meantime, so it

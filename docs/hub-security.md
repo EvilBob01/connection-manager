@@ -135,10 +135,14 @@ is a chain of signed entries, stored on the hub and copied to every device:
   the key itself, encrypted for exactly the devices that are in the list at that point and for the recovery key. Devices
   take a list key from nowhere else. Otherwise a hub could hand out a key it made itself. A dishonest trusted device can
   encrypt something useless for the others, and nobody else can see it. Such a key is skipped, the older ones still open
-  what they opened before, and removing that device or a recovery entry makes a good one.
-- **At most 1,000 changes** fit between two entries signed by the recovery key. Otherwise a thief with a trusted device
-  could fill the chain until neither a removal nor a recovery entry fits in.
-- **The hub takes an entry only if it follows the current last one.** If two devices make one at the same time, the
+  what they opened before, and removing that device (the chain shows who made the key) or a recovery entry makes a good
+  one.
+- **At most 1,000 changes** fit between two entries signed by the recovery key, and 10,000 entries in all. Otherwise a
+  thief with a trusted device could fill the chain until not even a recovery entry fits in. At the first limit a device
+  can be removed only with the recovery key, and without that key a new chain is needed. So the hub also limits how many
+  changes one device makes in a day.
+- **The hub takes an entry only if it follows the current last one,** or begins a branch with a recovery entry as
+  described below. If two devices make one at the same time, the
   second one fetches the new state, checks it and tries again.
 - **The hub can always catch up.** It takes missing entries from any device in the chain if they directly continue what
   it has. For these it checks signatures and order, not the state of the saved list. So it does no lasting harm if a
@@ -146,13 +150,15 @@ is a chain of signed entries, stored on the hub and copied to every device:
 - Every device checks the whole chain and remembers its last entry. If the hub shows something else:
   - an earlier part of the same chain: the hub was restored from a backup, see [below](#the-hubs-folder).
   - a branch that begins with a recovery entry, signed by the recovery key that is current in **the device's own**
-    chain, and whose last recovery entry has a higher number than it has seen: accepted, and the user is told. This is the way back if a thief removed
-    the user's own devices. An old recovery key that was replaced no longer works. If two devices were repaired
-    without knowing of each other, one more recovery entry joins them.
+    chain, and whose last recovery entry has a higher number than it has seen: accepted, and the user is told. This is
+    the way back if a thief removed the user's own devices. An old recovery key that was replaced no longer works. If
+    two devices were repaired without knowing of each other, the chain with more recovery entries wins, so one more of
+    them joins the two.
   - anything else: refused, and the user is told.
 - **A signed recovery entry stays valid for ever.** The device that makes one takes it over at once and keeps sending it,
-  also if the hub says that it failed. Otherwise a hub could bring it out later, when a device named in it has long been
-  removed.
+  also if the hub says that it failed. If a device named in it was removed elsewhere in the meantime, that device is
+  back. So whoever accepts a branch compares the devices before and after, asks the user about each one that is back,
+  and removes it again.
 
 **If the recovery key is lost,** a trusted device can start a new chain with a new one. That needs password and code. The
 new chain has a new random identifier, so that it cannot be taken for the old one, and the saved list is encrypted again.

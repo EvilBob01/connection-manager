@@ -28,7 +28,8 @@ pub enum Error {
     NotAllowed,
     /// Does not follow the entry before it, or belongs to another account.
     WrongPlace,
-    /// Too many changes. The recovery key makes room again.
+    /// Too many changes. An entry signed by the recovery key makes room for
+    /// more, until the whole chain is full and only a new one helps.
     Full,
     /// Follows, but makes no sense: adds a device twice, removes one that is
     /// not there, or leaves nobody.
