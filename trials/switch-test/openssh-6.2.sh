@@ -8,8 +8,10 @@ if [ "$1" = build ]; then
   curl -sSfL https://github.com/openssl/openssl/releases/download/OpenSSL_1_0_2u/openssl-1.0.2u.tar.gz | tar xz
   curl -sSfL https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-6.2p2.tar.gz | tar xz
   (cd openssl-1.0.2u && ./config --prefix="$old/ssl" no-shared no-asm && make -s depend && make -s && make -s install_sw) > ssl.log 2>&1 || { tail -30 ssl.log; exit 1; }
+  # Today's libc has arc4random, but not this part of it.
+  echo 'void arc4random_stir(void) {}' > stir.c && gcc -c stir.c
   # No sandbox: the one of 2013 does not know the system calls of today's libc.
-  (cd openssh-6.2p2 && CFLAGS="-O1 -g -fcommon -w -std=gnu89" LIBS="-ldl -lpthread -lcrypt" ./configure --prefix="$old/ssh" \
+  (cd openssh-6.2p2 && CFLAGS="-O1 -g -fcommon -w -std=gnu89" LIBS="$old/stir.o -ldl -lpthread -lcrypt" ./configure --prefix="$old/ssh" \
     --with-ssl-dir="$old/ssl" --with-sandbox=no --without-zlib-version-check && make -s && make -s install-nosysconf) > ssh.log 2>&1 || { tail -30 ssh.log; exit 1; }
   exit
 fi
