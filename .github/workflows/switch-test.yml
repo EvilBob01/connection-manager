@@ -1,0 +1,39 @@
+# The trial in trials/switch-test, only on its own branch.
+name: switch-test
+
+on:
+  push:
+    branches: [switch-test]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: trials/switch-test
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - run: cargo build --release
+      - name: Try it against old SSH servers
+        if: runner.os == 'Linux'
+        run: bash ci-test.sh target/release/switch-test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: switch-test-${{ runner.os }}
+          path: |
+            trials/switch-test/target/release/switch-test
+            trials/switch-test/target/release/switch-test.exe
+      - run: cargo fmt --check

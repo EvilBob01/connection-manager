@@ -1,0 +1,14 @@
+# A trial, not part of the app: see README.md here.
+[package]
+name = "switch-test"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+# The app's version and features, plus the old methods.
+russh = { version = "=0.66.2", default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1", "kex-dh", "cipher-3des", "key-dsa"] }
+rpassword = "7"
+tokio = { version = "1", default-features = false, features = ["net", "rt-multi-thread", "time"] }
