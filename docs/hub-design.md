@@ -57,8 +57,17 @@ session is marked private.
 
 Another person's app offers only *Private*: see *Routes*.
 
-**RDP, VNC and SFTP** (proposed) always pass through, whatever the setting, so they end with the device. The same goes
+**RDP, VNC and SFTP** (decided 2026-12-29) always pass through, whatever the setting, so they end with the device. The same goes
 for SSH sessions with tunnels or X11 forwarding, because those lead to programs on the device.
+A large file transfer therefore stops when the device loses its connection. Letting the hub go on with it, in parts
+with checksums or in some other way, is for later.
+
+**MultiExec** (decided 2026-12-29) works across all open tabs together: direct sessions, sessions on any hub, private ones, and
+serial ports. The app sends the keys to each selected session, as it does now, so the hub needs nothing special.
+
+- A session that keeps running but is not open in a tab gets nothing.
+- What cannot be delivered is not saved up and typed later. The app shows which sessions did not get it.
+- A shared serial port starts outside the group, so that nobody types into it by accident (proposed).
 
 ## Routes
 
@@ -98,7 +107,7 @@ phone ──► own hub or app ──► other person's app ──► remote sys
           keeper             exit
 ```
 
-Proposed:
+Also decided (2026-12-29):
 
 - **The user chooses the exit and the keeper, the app finds the way.** No hub adds an exit, so a connection cannot go
   round in circles. The app shows which way a session goes and whether it is direct.
@@ -138,7 +147,7 @@ Proposed:
 | Android | Yes | Yes | With a permanent notification, until Android or the user stops it |
 | Browser | Yes | Yes, through a broker | No: a web page cannot accept connections |
 
-### Finding a direct path (proposed)
+### Finding a direct path (decided 2026-12-29)
 
 - The hub tells each side which public address and port it sees, and passes these to both. They then send to each other
   at the same moment, so that both routers let the other in (hole punching). The hub must be outside both networks to
@@ -196,7 +205,7 @@ would let strangers into the network of a hub on the internet.
 divisions inside one. Connecting hubs with each other (federation), for users who move from one organization to
 another, may come later and is not in the first version.
 
-Proposed:
+Also decided (2026-12-29):
 
 - One machine can run several hubs, each with its own port, data, certificate and system user. A provider can serve
   several organizations that way. Each hub still reaches the network of that machine (rule 4), so organizations that
@@ -208,12 +217,12 @@ Proposed:
 Considered: several organizations inside one hub. One mistake in the separation would then expose one organization
 to another.
 
-## Not goals (proposed)
+## Not goals (decided 2026-12-29)
 
 - Moving a running session from one hub to another (a route through several hubs is something else), or surviving a
   restart of the hub's machine.
 - Shells on the hub's own machine: an account on the hub is not an account on that machine.
-- Sharing sessions between users.
+- Sharing sessions between users, except on serial ports.
 
 ## Security
 
@@ -242,7 +251,9 @@ Also decided (2026-12-29):
 - **The browser version** is a weaker case: its code comes from a web server, and whoever controls that can change
   it. If the hub serves the page, encryption on the device does not protect against the hub's administrator.
 
-## How it could work (proposed)
+## How it could work
+
+Accepted 2026-12-29 as the way to try. The trials may still change it.
 
 **Starting point.** `relay/` is already a small server for Linux and Windows that accepts WebSocket connections and
 opens connections to other systems. Private sessions are close to what it does. It has no accounts, no storage and
@@ -311,6 +322,10 @@ one more version of the `Backend` trait in `src/terminal.rs`.
 running* (and where) or *Private*, and the list the session is saved in. Session list: a **Running** group with what is open on the hub. Closing a tab detaches; ending the session is a separate
 action, and says so.
 
+**Upgrading** (decided 2026-12-29). Nothing upgrades itself, neither the hub nor the app. The program says that a new version
+exists, and installs it only after a person agrees, on a hub an administrator. It says how many sessions would end.
+Looking for new versions can be turned off, for hubs without internet access (proposed).
+
 **Installing.** A native package or a single program, for Linux and Windows. No containers. Everything the hub stores is
 in one folder, so that the administrator can back it up. That includes the hub's own key: whoever has it can pretend
 to be the hub.
@@ -344,14 +359,16 @@ which means entering each one again on every device.
 administrator turns on each port and chooses who may use it. This is the one exception to rule 4: a console often
 has no login of its own, so nothing else would decide who gets in.
 
-Proposed:
+Also decided (2026-12-29):
 
 - All ports are off until an administrator turns them on. A user sees only the ports they may use.
 - The administrator gives a port a name, such as the equipment it leads to, and its usual speed.
-- One user at a time. Another one is told who has it; an administrator can end that session.
+- **A port is shared**, as with `screen -x`. Everyone who may use it sees the same running session and can type in it.
+  The terminal shows who is attached. A console that one person left logged in is logged in for the others too.
+- An administrator can end the session, or remove one person from it.
 - Serial sessions always keep running on the hub, so *Private* is not offered: the hub sees the contents anyway. The
-  exception is another person's app, which keeps nothing: there they end when the device disconnects.
-- Losing the permission ends the session at once.
+  exception is another person's app, which keeps nothing: there they end when the last device disconnects.
+- Losing the permission disconnects that person at once. The session goes on for the others.
 
 Considered: no serial ports on the hub; and every port open to every user, which could give anyone with an account
 control of the equipment.
@@ -363,7 +380,7 @@ backup, bastion, SFTP relay, sessions that keep running and private ones, and se
 several hubs and direct paths. Nothing is released before that. Apps as hubs come in the second release, with sync
 between apps, connections from other people, and routes that leave through another app. Nextcloud follows.
 
-Proposed: build it in this order, each step merged and tested by itself but not offered to users. What is hard to
+Decided (2026-12-29): build it in this order, each step merged and tested by itself but not offered to users. What is hard to
 change later comes first, and problems show up before the end.
 
 1. Library crate without egui. No visible change. Beside it, two trials, thrown away afterwards: iroh, and the
@@ -406,7 +423,7 @@ Compared on 2026-12-28 from their documentation and some of their code. None of 
 What we found in none of them, and so the reason for this hub: saved logins that the server cannot read, private
 sessions that it cannot read, and serial ports of the server's own machine. Ours is also a small native program.
 
-Ideas worth taking from Termix (proposed):
+Ideas to take from Termix (decided 2026-12-29):
 
 - Each server is a separate account in the app, and data of two accounts never mixes.
 - A session without a device attached ends after a time the administrator sets.
@@ -431,7 +448,7 @@ Take ideas, not code. Copying from Termix would bring in the conditions of its l
 | A mistake in our login or user separation exposes everybody's sessions | Use established libraries, keep that part small, test that one user cannot reach another's data, and have it reviewed before a release |
 | One user's load or a crash affects all | Limits per user; decide early whether each user gets a process |
 | Restoring the terminal state is subtly wrong | Compare the state before and after for recorded sessions (`vim`, `htop`, `less`, wide characters) |
-| Upgrading the hub ends its sessions | Never upgrade by itself while sessions are open; say how many there are |
+| Upgrading the hub ends its sessions | Never upgrade without an administrator's approval; say how many sessions are open |
 | An app left on as a hub is a forgotten way into a network | Off by default, shown while on, and every device that may connect is listed and can be removed |
 | Each hub on a route adds delay and one more thing that can fail | Show which hub on the route failed; measure two hubs early |
 | Direct paths depend on one library made by others | Try it first; keep it behind one small module, so that it can be replaced |
@@ -454,5 +471,5 @@ Take ideas, not code. Copying from Termix would bring in the conditions of its l
 11. **Logging in to one's own app** (can wait until the second release): does a device of the same user need a password and code there too? Suggestion: no.
     Scanning a code that the other app shows on its screen is enough, as both devices are in the user's hands. Other
     people always need the full login.
-12. **The other proposals** above: is anything wrong? Accepted so far: *Logging in*, *Accounts*,
-    *Security*, *Encrypted sync* and *Sync*.
+12. *Answered:* **the other proposals** are accepted, with changes to serial ports and upgrades. What is still marked
+    *proposed* concerns apps as hubs, for the second release, and two details.
