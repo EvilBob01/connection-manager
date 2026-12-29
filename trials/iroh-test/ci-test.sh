@@ -23,7 +23,7 @@ router() { # ns, number, inside address, extra MASQUERADE options
   local ns=$1
   ip netns add "$ns"
   wire "$ns" wan "198.51.100.$2/24" "$net" "p$2" -
-  ip -n "$net" link set "p$2" master br
+  ip -n "$net" link set "p$2" master br0
   ip netns exec "$ns" sysctl -qw net.ipv4.ip_forward=1
   ip netns exec "$ns" iptables -t nat -A POSTROUTING -o wan -j MASQUERADE $4
   ip netns exec "$ns" iptables -P FORWARD DROP
@@ -43,8 +43,8 @@ try() { # case, QAD port or empty, MASQUERADE options, hub or b
   mkdir "$dir"; cd "$dir"
   ip netns add "$net"; ip netns add "$hub"; ip netns add "$a"; ip netns add "$b"
   for ns in "$net" "$hub" "$a" "$b"; do ip -n "$ns" link set lo up; done
-  ip -n "$net" link add br type bridge; ip -n "$net" link set br up
-  wire "$hub" eth0 198.51.100.1/24 "$net" p1 -; ip -n "$net" link set p1 master br
+  ip -n "$net" link add name br0 type bridge; ip -n "$net" link set br0 up
+  wire "$hub" eth0 198.51.100.1/24 "$net" p1 -; ip -n "$net" link set p1 master br0
   router "ra$n" 2 - "$masq"; wire "ra$n" lan 10.1.0.1/24 "$a" eth0 10.1.0.2/24
   router "rb$n" 3 - "$masq"; wire "rb$n" lan 10.2.0.1/24 "$b" eth0 10.2.0.2/24
   ip -n "$a" route add default via 10.1.0.1 metric 10

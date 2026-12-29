@@ -32,10 +32,8 @@ async fn main() {
     let by_hand = args.is_empty();
     let first = match args.first() {
         Some(a) => a.clone(),
-        None => ask(
-            "To wait here for the other device, press Enter.\n\
-             To test from here, paste the code that the other device shows: ",
-        ),
+        None => ask("To wait here for the other device, press Enter.\n\
+             To test from here, paste the code that the other device shows: "),
     };
     let result = match first.as_str() {
         "" | "wait" => wait(None).await,
@@ -268,7 +266,10 @@ async fn steps(address: EndpointAddr, report: &mut Report) -> Result<()> {
         .map_err(text)?;
     report.line(format!("Connected after {}", seconds(start.elapsed())));
     let other = request(&c, b'n', &[]).await?;
-    report.line(format!("Other network: {}", String::from_utf8_lossy(&other)));
+    report.line(format!(
+        "Other network: {}",
+        String::from_utf8_lossy(&other)
+    ));
 
     // The relay carries the connection until a direct path is found.
     while !matches!(way(&c), Way::Direct(_)) && start.elapsed() < STEP {
@@ -417,8 +418,7 @@ async fn hub(args: &[String]) -> Result<()> {
         return Err("hub <address:port> <certificate file> [UDP port]".into());
     };
     let address: SocketAddr = address.parse().map_err(text)?;
-    let made =
-        rcgen::generate_simple_self_signed(vec![address.ip().to_string()]).map_err(text)?;
+    let made = rcgen::generate_simple_self_signed(vec![address.ip().to_string()]).map_err(text)?;
     let cert = made.cert.der().clone();
     let key = PrivateKeyDer::from(PrivatePkcs8KeyDer::from(made.signing_key.serialize_der()));
     let tls = rustls::ServerConfig::builder_with_provider(default_provider())
@@ -453,7 +453,13 @@ mod tests {
     fn local_addresses_do_not_count() {
         let counts = |ip: &str| !kind(ip.parse().unwrap()).contains("not count");
         assert!(counts("198.51.100.1") && counts("2001:db8::1") && counts("100.128.0.1"));
-        for ip in ["10.1.2.3", "192.168.1.1", "100.64.0.1", "fd00::1", "::ffff:10.0.0.1"] {
+        for ip in [
+            "10.1.2.3",
+            "192.168.1.1",
+            "100.64.0.1",
+            "fd00::1",
+            "::ffff:10.0.0.1",
+        ] {
             assert!(!counts(ip), "{ip}");
         }
     }

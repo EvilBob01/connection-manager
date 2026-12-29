@@ -27,6 +27,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: trials/iroh-test
+          cache-on-failure: true
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
       - run: cargo build --release
