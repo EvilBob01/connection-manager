@@ -4,6 +4,8 @@ Status: **approved by the owner on 2026-12-29, nothing built yet.** Written 2026
 2026-12-28 and 2026-12-29. It replaces the design of 2026-12-24, which described a different hub: one person's own
 machine, reached over SSH.
 
+How keys, logins and the encrypted list work in detail: [hub-security.md](hub-security.md), approved 2026-12-29.
+
 The approval covers the first release. Apps as hubs need another look before the second. Each part says where it comes from:
 
 - **Decided:** the owner said so.
@@ -85,7 +87,8 @@ app ──► app ──► hub ─────────────► remot
 
 - Sessions can keep running on a hub, and on another app of the same user.
 - The session list syncs between apps that connect to each other, without a hub on a server.
-- The browser version cannot accept connections, but it syncs the session list too.
+- The browser version cannot accept connections, but it syncs the session list too, if the user
+  trusts that browser.
 - Other people may connect to an app that is a hub, not only devices of its own user.
 - **Another person's app never keeps a session and never reads SSH.** It is only a broker or an exit.
 - **Brokers and direct paths:** apps and hubs connect in whatever way works, and change to a direct path when there is
