@@ -34,6 +34,8 @@ jobs:
       - name: Try it behind simulated routers
         if: runner.os == 'Linux'
         run: sudo bash ci-test.sh target/release/iroh-test
+      - name: Try it over the public relays
+        run: bash public-test.sh target/release/iroh-test
       - uses: actions/upload-artifact@v4
         if: always()
         with:
