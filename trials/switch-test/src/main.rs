@@ -14,6 +14,12 @@ use russh::{ChannelMsg, Disconnect, MethodKind, Preferred, cipher, kex, mac};
 /// Old switches can take many seconds to calculate a key exchange.
 const PATIENCE: Duration = Duration::from_secs(60);
 
+/// How long to let the server speak first. A Cisco ASR-920 often loses our
+/// version line, and then stays silent, if it arrives before it sent its own.
+const SERVER_FIRST: Duration = Duration::from_secs(5);
+
+const NO_CONNECTION: &str = "no connection";
+
 struct Report(String);
 
 impl Report {
@@ -48,8 +54,13 @@ fn offers(address: &str) -> Result<(String, Vec<String>), String> {
         .map_err(err)?
         .next()
         .ok_or("no such address")?;
-    let stream = TcpStream::connect_timeout(&addr, Duration::from_secs(15)).map_err(err)?;
-    stream.set_read_timeout(Some(PATIENCE)).map_err(err)?;
+    let stream = TcpStream::connect_timeout(&addr, Duration::from_secs(15))
+        .map_err(|e| format!("{NO_CONNECTION}: {e}"))?;
+    stream.set_read_timeout(Some(SERVER_FIRST)).map_err(err)?;
+    let _ = stream.peek(&mut [0]);
+    stream
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .map_err(err)?;
     (&stream)
         .write_all(b"SSH-2.0-ConnectionManagerTest\r\n")
         .map_err(err)?;
@@ -193,11 +204,15 @@ async fn connect(address: &str, preferred: Preferred) -> Result<(Handle, Seen), 
         preferred,
         // The library asks for at least 3072 bits by default; it allows 2048.
         gex: client::GexParams::new(2048, 2048, 8192).map_err(|e| e.to_string())?,
-        nodelay: true,
         ..Default::default()
     };
     let seen = Arc::new(Mutex::new(Seen::default()));
-    let connecting = client::connect(Arc::new(config), address, Client(seen.clone()));
+    let connecting = async {
+        let stream = tokio::net::TcpStream::connect(address).await?;
+        stream.set_nodelay(true)?;
+        let _ = tokio::time::timeout(SERVER_FIRST, stream.readable()).await;
+        client::connect_stream(Arc::new(config), stream, Client(seen.clone())).await
+    };
     let handle = tokio::time::timeout(PATIENCE, connecting)
         .await
         .map_err(|_| "no answer within a minute".to_string())?
@@ -300,10 +315,11 @@ async fn close(handle: Handle) {
 async fn run(address: &str, report: &mut Report) {
     report.line(format!("Model: {}", ask("Model of the switch: ")));
     match offers(address) {
-        Err(e) => {
+        Err(e) if e.starts_with(NO_CONNECTION) => {
             report.line(format!("CANNOT CONNECT: {e}"));
             return;
         }
+        Err(e) => report.line(format!("List of methods: NOT RECEIVED: {e}")),
         Ok((version, lists)) => {
             report.line(format!("Software: {version}"));
             // Client and server directions are nearly always the same.
