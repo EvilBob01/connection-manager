@@ -58,6 +58,13 @@ fn key_for(chain: &Chain, devices: &[Device]) -> NewKey {
     chain.next_key(devices, chain.recovery(), NOTHING).unwrap()
 }
 
+/// The chain after a repair, as entries.
+fn repaired(chain: &Chain, key: &RecoveryKey, stay: &[Device]) -> Vec<Vec<u8>> {
+    let mut chain = chain.clone();
+    chain.repair(key, stay, NOTHING).unwrap();
+    chain.entries().to_vec()
+}
+
 /// Everybody refuses it: a device that knows the chain, and the hub.
 #[track_caller]
 fn refused(chain: &Chain, offered: &[Vec<u8>], error: Error) {
@@ -74,7 +81,7 @@ fn everybody_in_the_list_gets_the_key_and_nobody_else() {
     let mut u = user();
     let first = u.chain.keys(&u.desktop).unwrap().pop().unwrap().id();
     assert_eq!(u.chain.keys(&u.phone).unwrap().pop().unwrap().id(), first);
-    let recovered = u.chain.keys_with_recovery(&u.recovery).unwrap();
+    let recovered = u.chain.keys_with_recovery(&u.recovery);
     assert_eq!(recovered.last().unwrap().id(), first);
 
     push(&mut u.chain, |c| {
@@ -87,7 +94,7 @@ fn everybody_in_the_list_gets_the_key_and_nobody_else() {
     assert_ne!(*u.chain.key_id(), first);
     // Both, as the old entries are still under the old key.
     assert_eq!(u.chain.keys(&u.desktop).unwrap().len(), 2);
-    assert_eq!(u.chain.keys_with_recovery(&u.recovery).unwrap().len(), 2);
+    assert_eq!(u.chain.keys_with_recovery(&u.recovery).len(), 2);
 
     // It may come back after a new approval. The old key it had anyway.
     push(&mut u.chain, |c| c.add(&u.desktop, app(&u.phone, "Phone")));
@@ -233,7 +240,7 @@ fn changes_that_make_no_sense_are_refused() {
     // It would know the new key.
     assert_eq!(remove(&[u.desktop.id()]), Some(Error::Invalid));
 
-    let repair = |stay: &[Device]| u.chain.repair(&u.recovery, stay, NOTHING).err();
+    let repair = |stay: &[Device]| u.chain.clone().repair(&u.recovery, stay, NOTHING).err();
     assert_eq!(repair(&[]), Some(Error::Invalid));
     let page = new.device("Page", Kind::Browser);
     assert_eq!(repair(&[page]), Some(Error::Invalid));
@@ -328,6 +335,9 @@ fn a_hub_that_is_behind_catches_up() {
     assert_eq!(hub.update(u.chain.entries()), Ok(Update::Extended));
     assert!(hub.device(&u.phone.id()).is_none());
     assert_eq!(hub.update(u.chain.entries()), Ok(Update::Same));
+    // It lost everything.
+    assert_eq!(mine.update(&[]), Ok(Update::Behind));
+    assert_eq!(mine.last(), u.chain.last());
 }
 
 #[test]
@@ -394,11 +404,11 @@ fn the_recovery_key_takes_the_list_back() {
     // On a new device, from what the hub shows.
     let new = DeviceKeys::new();
     let entries = stolen.entries();
-    let known = Chain::check_with_recovery(stolen.account(), entries, &u.recovery).unwrap();
+    let mut known = Chain::check_with_recovery(stolen.account(), entries, &u.recovery).unwrap();
     let stay = [app(&new, "New"), app(&u.desktop, "Desktop")];
-    let repair = known.repair(&u.recovery, &stay, NOTHING).unwrap();
+    known.repair(&u.recovery, &stay, NOTHING).unwrap();
     let mut hub = stolen.clone();
-    assert_eq!(hub.update(&with(&stolen, repair)), Ok(Update::Extended));
+    assert_eq!(hub.update(known.entries()), Ok(Update::Extended));
     assert!(hub.device(&u.phone.id()).is_none() && hub.device(&theirs.id()).is_none());
     assert_eq!(hub.keys(&new).unwrap().len(), 1);
     assert!(hub.keys(&u.desktop).is_ok());
@@ -407,12 +417,13 @@ fn the_recovery_key_takes_the_list_back() {
 
     // Or from the desktop, which goes on from before the theft.
     let stay = [app(&u.desktop, "Desktop")];
-    let repair = u.chain.repair(&u.recovery, &stay, NOTHING).unwrap();
-    let branch = with(&u.chain, repair);
+    let mut branch = u.chain.clone();
+    branch.repair(&u.recovery, &stay, NOTHING).unwrap();
     let mut other = stolen.clone();
-    assert_eq!(other.update(&branch), Ok(Update::Repaired));
+    assert_eq!(other.update(branch.entries()), Ok(Update::Repaired));
     assert_eq!(other.devices(), stay);
-    // There is no way back to the thief's branch, nor by the same number.
+    // There is no way back to the thief's branch, also not by the other
+    // repair, which has the same number.
     assert_eq!(other.update(stolen.entries()), Err(Error::Branch));
     assert_eq!(other.update(hub.entries()), Err(Error::Branch));
 }
@@ -436,7 +447,7 @@ fn a_branch_needs_the_current_recovery_key_and_a_higher_number() {
     assert_eq!(u.chain.clone().update(&forged), Err(Error::Branch));
 
     // The recovery key was replaced, but the old paper still exists.
-    let old_branch = with(&before, before.repair(&u.recovery, &stay, NOTHING).unwrap());
+    let old_branch = repaired(&before, &u.recovery, &stay);
     assert_eq!(u.chain.clone().update(&old_branch), Ok(Update::Repaired));
     let (entry, new) = u.chain.replace_recovery(&u.recovery, NOTHING).unwrap();
     let entries = with(&u.chain, entry);
@@ -444,9 +455,12 @@ fn a_branch_needs_the_current_recovery_key_and_a_higher_number() {
     assert_eq!(u.chain.clone().update(&old_branch), Err(Error::Branch));
     let old = Chain::check_with_recovery(u.chain.account(), u.chain.entries(), &u.recovery);
     assert_eq!(old.err(), Some(Error::NotAllowed));
-    assert!(u.chain.keys_with_recovery(&new).is_ok());
-    assert!(u.chain.keys_with_recovery(&u.recovery).is_err());
-    let refused = u.chain.repair(&u.recovery, &stay, NOTHING);
+    let current = |key: &RecoveryKey| {
+        let keys = u.chain.keys_with_recovery(key);
+        keys.iter().any(|k| k.id() == *u.chain.key_id())
+    };
+    assert!(current(&new) && !current(&u.recovery));
+    let refused = u.chain.clone().repair(&u.recovery, &stay, NOTHING);
     assert_eq!(refused.err(), Some(Error::Signature));
     assert!(u.chain.repair(&new, &stay, NOTHING).is_ok());
 }
@@ -459,9 +473,176 @@ fn a_repair_with_something_wrong_after_it_changes_nothing() {
         c.add(&u.desktop, app(&DeviceKeys::new(), "A"))
     });
     let stay = [app(&u.desktop, "Desktop")];
-    let mut branch = with(&before, before.repair(&u.recovery, &stay, NOTHING).unwrap());
+    let mut branch = repaired(&before, &u.recovery, &stay);
     branch.push(vec![1, 2, 3]);
     let mut mine = u.chain.clone();
     assert!(mine.update(&branch).is_err());
     assert_eq!(mine.entries(), u.chain.entries());
+}
+
+/// The devices were repaired without knowing of each other, because the hub
+/// hid the first repair.
+#[test]
+fn one_more_repair_joins_two_branches() {
+    let u = user();
+    let stay = [app(&u.desktop, "Desktop"), app(&u.phone, "Phone")];
+    let (mut a, mut b) = (u.chain.clone(), u.chain.clone());
+    a.repair(&u.recovery, &stay, NOTHING).unwrap();
+    b.repair(&u.recovery, &stay, NOTHING).unwrap();
+    // The same number: neither wins.
+    let first = a.clone();
+    assert_eq!(a.update(b.entries()), Err(Error::Branch));
+    assert_eq!(b.update(a.entries()), Err(Error::Branch));
+    // More entries after it do not help, only the recovery key.
+    push(&mut b, |c| c.add(&u.desktop, app(&DeviceKeys::new(), "A")));
+    assert_eq!(a.update(b.entries()), Err(Error::Branch));
+    b.repair(&u.recovery, &stay, NOTHING).unwrap();
+    assert_eq!(a.update(b.entries()), Ok(Update::Repaired));
+    assert_eq!(a.last(), b.last());
+    assert_eq!(a.update(first.entries()), Err(Error::Branch));
+}
+
+#[test]
+fn a_repair_number_only_goes_up() {
+    let mut u = user();
+    let stay = [app(&u.desktop, "Desktop")];
+    u.chain.repair(&u.recovery, &stay, NOTHING).unwrap();
+    for number in [0, 1] {
+        let change = Change::Repair {
+            number,
+            devices: stay.to_vec(),
+            key: key_for(&u.chain, &stay),
+        };
+        let entries = forge(&u.chain, By::Recovery, change, &[&u.recovery.pair()]);
+        refused(&u.chain, &entries, Error::Invalid);
+    }
+}
+
+/// A thief makes a new list key, but gives everybody else a useless one.
+/// Nobody can see that in the entry.
+#[test]
+fn a_useless_list_key_does_not_lock_the_user_out() {
+    let mut u = user();
+    let first = *u.chain.key_id();
+    let extra = DeviceKeys::new();
+    push(&mut u.chain, |c| c.add(&u.phone, app(&extra, "Extra")));
+    let stay = [app(&u.desktop, "Desktop"), app(&u.phone, "Phone")];
+    let mut key = key_for(&u.chain, &stay);
+    let useless = seal(&extra.0.receive(), &NOTHING, &ListKey::new()).unwrap();
+    key.devices[0].1 = useless.clone();
+    key.recovery = useless;
+    let change = Change::Remove {
+        devices: vec![extra.id()],
+        key,
+    };
+    let by = By::Device(u.phone.id());
+    let entries = forge(&u.chain, by, change, &[&u.phone.0]);
+    assert_eq!(u.chain.update(&entries), Ok(Update::Extended));
+
+    // It is noticed, and the older key still opens the older entries.
+    assert_eq!(u.chain.keys(&u.desktop).err(), Some(Error::Encryption));
+    let recovered = u.chain.keys_with_recovery(&u.recovery);
+    assert_eq!(recovered.len(), 1);
+    assert_eq!(recovered[0].id(), first);
+
+    // Removing the thief is enough, and so is a repair.
+    let stay = [app(&u.desktop, "Desktop")];
+    let mut other = u.chain.clone();
+    push(&mut other, |c| c.remove(&u.desktop, &[u.phone.id()], NOTHING));
+    u.chain.repair(&u.recovery, &stay, NOTHING).unwrap();
+    for chain in [&other, &u.chain] {
+        assert_eq!(chain.keys(&u.desktop).unwrap().len(), 2);
+        assert_eq!(chain.keys_with_recovery(&u.recovery).len(), 2);
+    }
+    push(&mut u.chain, |c| c.add(&u.desktop, app(&extra, "Extra")));
+}
+
+#[test]
+fn a_device_that_is_given_an_older_key_notices() {
+    let mut u = user();
+    let old = u.chain.keys(&u.phone).unwrap().pop().unwrap();
+    push(&mut u.chain, |c| c.replace_recovery(&u.recovery, NOTHING).map(|(e, _)| e));
+    let tablet = DeviceKeys::new();
+    let s = &u.chain.state;
+    let place = place(&s.account, s.length, &s.last, u.chain.key_id(), &tablet.id());
+    let change = Change::Add {
+        device: app(&tablet, "Tablet"),
+        sealed: seal(&tablet.0.receive(), &place, &old).unwrap(),
+    };
+    let by = By::Device(u.phone.id());
+    let entries = forge(&u.chain, by, change, &[&u.phone.0]);
+    u.chain.update(&entries).unwrap();
+    assert_eq!(u.chain.keys(&tablet).err(), Some(Error::Encryption));
+}
+
+#[test]
+fn a_full_chain_can_still_be_repaired() {
+    let mut u = user();
+    // As if a thief had added and removed devices all the time.
+    u.chain.state.changes = MAX_CHANGES - 1;
+    let add = |chain: &Chain| chain.add(&u.phone, app(&DeviceKeys::new(), "A"));
+    let after = |chain: &Chain, entry: &[u8]| State::after(Some(chain.state.clone()), entry);
+    let entry = add(&u.chain).unwrap();
+    u.chain.state = after(&u.chain, &entry).ok().unwrap();
+    assert_eq!(add(&u.chain).err(), Some(Error::Full));
+    let gone = [u.phone.id()];
+    let removed = u.chain.remove(&u.desktop, &gone, NOTHING);
+    assert_eq!(removed.err(), Some(Error::Full));
+
+    let stay = [app(&u.desktop, "Desktop")];
+    u.chain.repair(&u.recovery, &stay, NOTHING).unwrap();
+    assert_eq!(u.chain.devices(), stay);
+    let entry = u.chain.add(&u.desktop, app(&u.phone, "Phone")).unwrap();
+    assert!(after(&u.chain, &entry).is_ok());
+}
+
+#[test]
+fn the_largest_list_fits_and_a_larger_one_is_refused() {
+    let mut u = user();
+    let name = "x".repeat(64);
+    let mut stay = vec![app(&u.desktop, &name)];
+    stay.extend((1..MAX_DEVICES).map(|_| app(&DeviceKeys::new(), &name)));
+    u.chain.repair(&u.recovery, &stay, NOTHING).unwrap();
+    assert_eq!(u.chain.devices().len(), MAX_DEVICES);
+    let one_more = app(&DeviceKeys::new(), "A");
+    let added = u.chain.add(&u.desktop, one_more.clone());
+    assert_eq!(added.err(), Some(Error::Invalid));
+    stay.push(one_more);
+    assert!(u.chain.repair(&u.recovery, &stay, NOTHING).is_err());
+    let huge = vec![0; MAX_ENTRY + 1];
+    refused(&u.chain, &with(&u.chain, huge), Error::Malformed);
+}
+
+#[test]
+fn of_two_new_list_keys_at_once_the_second_is_made_again() {
+    let mut u = user();
+    let tablet = DeviceKeys::new();
+    push(&mut u.chain, |c| c.add(&u.desktop, app(&tablet, "Tablet")));
+    let first = u.chain.remove(&u.desktop, &[tablet.id()], NOTHING).unwrap();
+    let second = u.chain.remove(&u.phone, &[tablet.id()], NOTHING).unwrap();
+    let mut hub = u.chain.clone();
+    hub.update(&with(&u.chain, first)).unwrap();
+    assert_eq!(hub.update(&with(&u.chain, second.clone())), Err(Error::Branch));
+    assert_eq!(hub.update(&with(&hub, second)), Err(Error::WrongPlace));
+    // The other one has done it already, and both have the same key.
+    u.chain.update(hub.entries()).unwrap();
+    let again = u.chain.remove(&u.phone, &[tablet.id()], NOTHING);
+    assert_eq!(again.err(), Some(Error::Invalid));
+    let last = |keys: &DeviceKeys| u.chain.keys(keys).unwrap().pop().unwrap().id();
+    assert_eq!(last(&u.phone), last(&u.desktop));
+}
+
+/// A repair wins against a hub whose chain has grown in the meantime, so it
+/// never has to be given up.
+#[test]
+fn a_repair_does_not_have_to_be_tried_again() {
+    let u = user();
+    let mut hub = u.chain.clone();
+    push(&mut hub, |c| c.add(&u.phone, app(&DeviceKeys::new(), "A")));
+    let mut mine = u.chain.clone();
+    let stay = [app(&u.desktop, "Desktop")];
+    mine.repair(&u.recovery, &stay, NOTHING).unwrap();
+    assert_eq!(mine.update(hub.entries()), Err(Error::Branch));
+    assert_eq!(hub.update(mine.entries()), Ok(Update::Repaired));
+    assert_eq!(hub.devices(), stay);
 }

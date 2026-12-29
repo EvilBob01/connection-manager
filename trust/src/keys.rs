@@ -32,6 +32,8 @@ pub struct Device {
     pub id: DeviceId,
     /// Receives the list key.
     pub receive: [u8; 32],
+    /// Chosen by the device, so another one may have the same or one that
+    /// looks alike. Where the user decides, show part of the `id` with it.
     pub name: String,
     pub kind: Kind,
 }
@@ -53,8 +55,9 @@ impl Device {
 /// Invisible characters, and those that turn text around.
 fn is_misleading(c: char) -> bool {
     c.is_control()
-        || matches!(c, '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}'
-            | '\u{2060}'..='\u{206F}' | '\u{FEFF}')
+        || matches!(c, '\u{AD}' | '\u{61C}' | '\u{115F}' | '\u{1160}' | '\u{180E}'
+            | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{206F}'
+            | '\u{2800}' | '\u{3164}' | '\u{FEFF}' | '\u{FFA0}' | '\u{E0000}'..='\u{E0FFF}')
 }
 
 pub(crate) fn check_public(sign: &[u8; 32], receive: &[u8; 32]) -> Result<()> {
@@ -187,7 +190,8 @@ impl RecoveryKey {
 
     /// 56 letters and digits in groups of four; the last ones find typos.
     pub fn to_text(&self) -> Zeroizing<String> {
-        let mut bytes = Zeroizing::new(self.0.to_vec());
+        let mut bytes = Zeroizing::new(Vec::with_capacity(35));
+        bytes.extend(&self.0[..]);
         bytes.extend(&self.check()[..CHECK]);
         let mut text = Zeroizing::new(String::with_capacity(70));
         // Five bytes make eight letters.
@@ -264,7 +268,8 @@ impl ListKey {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Sealed {
     key: [u8; 32],
-    text: Vec<u8>,
+    text: [u8; 32],
+    tag: [u8; 16],
 }
 
 /// `place` says what it is for; opening it needs the same.
@@ -278,9 +283,11 @@ pub(crate) fn seal(receive: &[u8; 32], place: &Hash, key: &ListKey) -> Result<Se
         b"",
     )
     .map_err(|_| Error::Encryption)?;
+    let (text, tag) = text.split_at(32);
     Ok(Sealed {
         key: key.to_bytes().into(),
-        text,
+        text: text.try_into().map_err(|_| Error::Encryption)?,
+        tag: tag.try_into().map_err(|_| Error::Encryption)?,
     })
 }
 
@@ -292,7 +299,7 @@ pub(crate) fn open(pair: &Pair, place: &Hash, sealed: &Sealed) -> Result<ListKey
         &pair.receive,
         &key,
         place,
-        &sealed.text,
+        &[&sealed.text[..], &sealed.tag].concat(),
         b"",
     )
     .map_err(|_| Error::Encryption)?;
@@ -352,7 +359,7 @@ mod tests {
     fn misleading_names_and_weak_keys_are_refused() {
         let good = DeviceKeys::new().device("Bob's phone", Kind::App);
         assert_eq!(good.check(), Ok(()));
-        for name in ["", "  ", "a\nb", "phone\u{202E}xyz", &"x".repeat(65)] {
+        for name in ["", "  ", "a\nb", "phone\u{202E}xyz", "\u{3164}", &"x".repeat(65)] {
             let device = Device {
                 name: name.into(),
                 ..good.clone()

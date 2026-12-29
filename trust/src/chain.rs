@@ -23,7 +23,11 @@ pub type Account = [u8; 32];
 // memory of a phone.
 const MAX_DEVICES: usize = 100;
 const MAX_ENTRIES: usize = 10_000;
-const MAX_ENTRY: usize = 64 * 1024;
+const MAX_ENTRY: usize = 32 * 1024;
+/// Since the last entry signed by the recovery key. A thief with a trusted
+/// device could otherwise fill the chain, so that neither a removal nor a
+/// repair fits in any more.
+const MAX_CHANGES: usize = 1_000;
 
 /// An entry as stored and sent.
 #[derive(Serialize, Deserialize)]
@@ -132,6 +136,8 @@ struct State {
     devices: Vec<Device>,
     recovery: RecoveryPublic,
     repairs: u64,
+    /// Since the last entry signed by the recovery key.
+    changes: usize,
     /// The last one is current.
     keys: Vec<KeyInfo>,
 }
@@ -203,10 +209,18 @@ impl State {
                 devices: Vec::new(),
                 recovery: recovery.clone(),
                 repairs: 0,
+                changes: 0,
                 keys: Vec::new(),
             },
             (None, _) => return Err(Error::WrongPlace),
         };
+        state.changes = match body.by {
+            By::Device(_) => state.changes + 1,
+            By::Recovery => 0,
+        };
+        if state.changes > MAX_CHANGES || state.length >= MAX_ENTRIES as u64 {
+            return Err(Error::Full);
+        }
         state.apply(&body)?;
         state.length += 1;
         state.last = entry_hash(&signed.body);
@@ -275,7 +289,8 @@ impl State {
                 if devices.len() > MAX_DEVICES {
                     return Err(Error::Invalid);
                 }
-                devices.iter().try_for_each(Device::check)?;
+                let mut new = devices.iter().filter(|d| !self.devices.contains(d));
+                new.try_for_each(Device::check)?;
                 self.repairs = *number;
                 self.devices = devices.clone();
                 Some(key)
@@ -361,8 +376,13 @@ pub enum Update {
     /// The hub is behind: it was restored from a backup, or holds something
     /// back. Nothing was changed; send it what it lacks.
     Behind,
+    /// Compare the devices and the recovery key with those before, and tell
+    /// the user what has changed. This device may have been removed.
     Extended,
-    /// The recovery key started a new branch. Tell the user.
+    /// The recovery key started a new branch. Tell the user. List keys that
+    /// were made only in the old branch are gone from this chain: get
+    /// [`Chain::keys`] before the update, and encrypt entries that need them
+    /// again.
     Repaired,
 }
 
@@ -409,9 +429,6 @@ impl Chain {
             Some(c) => (c.entries, c.hashes, Some(c.state)),
             None => Default::default(),
         };
-        if entries.len() + more.len() > MAX_ENTRIES {
-            return Err(Error::Malformed);
-        }
         for bytes in more {
             let next = State::after(state, bytes)?;
             entries.push(bytes.clone());
@@ -447,21 +464,20 @@ impl Chain {
             *self = Self::follow(Some(self.clone()), &offered[same..])?;
             return Ok(Update::Extended);
         }
-        if same == 0 {
-            return Err(Error::Branch);
-        }
         if same == theirs {
             return Ok(Update::Behind);
         }
+        if same == 0 {
+            return Err(Error::Branch);
+        }
 
         // A branch counts only if it begins with a repair, signed by the
-        // recovery key that is current here, with a number not seen yet.
+        // recovery key that is current here, and its last repair has a higher
+        // number than the last one here. The first one may have the same, if
+        // two devices were repaired without knowing of each other.
         let signed: Signed = decode(&offered[same])?;
         let body: Body = decode(&signed.body)?;
-        let Change::Repair { number, .. } = body.change else {
-            return Err(Error::Branch);
-        };
-        if number <= self.state.repairs {
+        if !matches!(body.change, Change::Repair { .. }) {
             return Err(Error::Branch);
         }
         let [signature] = &signed.signatures[..] else {
@@ -470,7 +486,11 @@ impl Chain {
         verify(&self.state.recovery.id, &message(&signed.body), signature)
             .map_err(|_| Error::Branch)?;
         let common = Self::follow(None, &self.entries[..same])?;
-        *self = Self::follow(Some(common), &offered[same..])?;
+        let branch = Self::follow(Some(common), &offered[same..])?;
+        if branch.state.repairs <= self.state.repairs {
+            return Err(Error::Branch);
+        }
+        *self = branch;
         Ok(Update::Repaired)
     }
 
@@ -516,35 +536,36 @@ impl Chain {
     }
 
     /// The list keys this device was given, the current one last. Fails if
-    /// it is not a trusted device.
+    /// it is not a trusted device, or if whoever made the current key gave it
+    /// a useless one. Then remove that device, which makes a new key.
     pub fn keys(&self, me: &DeviceKeys) -> Result<Vec<ListKey>> {
         if self.device(&me.id()).is_none() {
             return Err(Error::NotAllowed);
         }
-        self.keys_of(&me.0)
-    }
-
-    /// The same with the recovery key, when no device is left.
-    pub fn keys_with_recovery(&self, key: &RecoveryKey) -> Result<Vec<ListKey>> {
-        self.keys_of(&key.pair())
-    }
-
-    fn keys_of(&self, pair: &Pair) -> Result<Vec<ListKey>> {
-        let id = pair.id();
-        let mut keys = Vec::new();
-        for info in &self.state.keys {
-            if let Some(s) = info.sealed.iter().find(|s| s.id == id) {
-                let key = open(pair, &s.place, &s.sealed)?;
-                if key.id() != info.id {
-                    return Err(Error::Encryption);
-                }
-                keys.push(key);
-            }
-        }
+        let keys = self.keys_of(&me.0);
         match keys.last() {
             Some(key) if key.id() == *self.key_id() => Ok(keys),
             _ => Err(Error::Encryption),
         }
+    }
+
+    /// All that the recovery key opens, when no device is left. The current
+    /// key can be missing, if a thief made it.
+    pub fn keys_with_recovery(&self, key: &RecoveryKey) -> Vec<ListKey> {
+        self.keys_of(&key.pair())
+    }
+
+    /// Nobody else can see that a sealed key is useless, so a dishonest device
+    /// can put one into the chain. It must not get in the way of the others.
+    fn keys_of(&self, pair: &Pair) -> Vec<ListKey> {
+        let id = pair.id();
+        let mut keys = Vec::new();
+        for info in &self.state.keys {
+            let sealed = info.sealed.iter().filter(|s| s.id == id);
+            let opened = sealed.filter_map(|s| open(pair, &s.place, &s.sealed).ok());
+            keys.extend(opened.filter(|key| key.id() == info.id));
+        }
+        keys
     }
 
     // ---- Writing
@@ -603,8 +624,9 @@ impl Chain {
         )
     }
 
-    /// The user must destroy the old recovery key: see "What a hub can still
-    /// do" in the design.
+    /// Until [`Chain::update`] has accepted the entry, the old recovery key is
+    /// the only one that works and the user must keep both. After that they
+    /// must destroy the old one: see "What a hub can still do" in the design.
     pub fn replace_recovery(
         &self,
         old: &RecoveryKey,
@@ -623,9 +645,19 @@ impl Chain {
 
     /// Take the list back with the recovery key. `stay` are all devices that
     /// are trusted from now on, chosen by the user, with the new one.
-    pub fn repair(&self, key: &RecoveryKey, stay: &[Device], overview: Hash) -> Result<Vec<u8>> {
+    ///
+    /// This changes the chain at once, unlike the other functions, because a
+    /// signed repair is valid for ever: a hub could say that it failed and
+    /// bring it out much later. So store this chain and keep sending it. The
+    /// other side takes it even if its own has grown; if it answers
+    /// [`Error::Branch`], there was another repair, and one more settles it.
+    ///
+    /// A new device gets only the new list key here. Take the older ones from
+    /// [`Chain::keys_with_recovery`] and encrypt the saved list again while
+    /// the recovery key is at hand.
+    pub fn repair(&mut self, key: &RecoveryKey, stay: &[Device], overview: Hash) -> Result<()> {
         let list_key = self.next_key(stay, &self.state.recovery, overview)?;
-        self.write(
+        let entry = self.write(
             By::Recovery,
             Change::Repair {
                 number: self.state.repairs.saturating_add(1),
@@ -633,7 +665,9 @@ impl Chain {
                 key: list_key,
             },
             &[&key.pair()],
-        )
+        )?;
+        *self = Self::follow(Some(self.clone()), &[entry])?;
+        Ok(())
     }
 
     fn next_key(

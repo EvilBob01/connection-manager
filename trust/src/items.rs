@@ -11,7 +11,7 @@ use zeroize::Zeroizing;
 
 use crate::chain::{Account, Chain};
 use crate::keys::ListKey;
-use crate::{Error, Hash, Result, decode, encode, hash, random};
+use crate::{Error, Hash, Result, decode, encode, encode_secret, hash, random};
 
 /// Sizes are rounded up to this, so that the hub learns little from them.
 const STEP: usize = 256;
@@ -23,7 +23,9 @@ pub struct SealedItem {
     /// The app's identifier of the session, folder or snippet. The hub sees
     /// it, so it must be random and never a name.
     pub id: String,
-    /// Goes up by one with each change.
+    /// Goes up by one with each change. A thief can have set it to the
+    /// highest number, so add with `checked_add`; if that fails, the entry
+    /// goes on under a new `id`.
     pub count: u64,
     /// `ListKey::id` of the key it is encrypted with.
     pub key: Hash,
@@ -32,13 +34,29 @@ pub struct SealedItem {
 }
 
 /// What only the user's devices see.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
     /// Of the change, in seconds since 1970, by the clock of the device that
     /// made it. It can be false.
     pub time: i64,
     /// Nothing if it was deleted.
-    pub content: Option<Vec<u8>>,
+    pub content: Option<Zeroizing<Vec<u8>>>,
+}
+
+/// Without the content, which holds passwords.
+impl std::fmt::Debug for Item {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Item")
+            .field("time", &self.time)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Item {
+    /// Enough for this item when encoded.
+    fn size(&self) -> usize {
+        self.content.as_ref().map_or(0, |c| c.len()) + 32
+    }
 }
 
 impl SealedItem {
@@ -52,7 +70,7 @@ impl SealedItem {
         if item.content.as_ref().is_some_and(|c| c.len() > MAX_CONTENT) {
             return Err(Error::Malformed);
         }
-        let plain = Zeroizing::new(encode(item));
+        let plain = encode_secret(item, item.size());
         let mut padded = Zeroizing::new(Vec::with_capacity(plain.len() + 4 + STEP));
         padded.extend((plain.len() as u32).to_le_bytes());
         padded.extend(&plain[..]);
@@ -94,7 +112,7 @@ impl SealedItem {
     }
 
     /// Everything the hub sees is authenticated, so that it cannot pass off
-    /// one entry as another, or an old one as new.
+    /// one entry as another, or give an old one a higher count.
     fn context(&self, account: &Account) -> Hash {
         let count = self.count.to_le_bytes();
         hash(
@@ -117,7 +135,7 @@ fn cipher(key: &ListKey) -> Aes256Gcm {
 /// devices decide alike.
 pub fn compare(a: (u64, &Item), b: (u64, &Item)) -> Ordering {
     let rank = |(count, item): (u64, &Item)| {
-        let content = hash("saved list content 1", &[&encode(&item.content)]);
+        let content = hash("saved list content 1", &[&encode_secret(&item.content, item.size())]);
         (count, item.time, content)
     };
     rank(a).cmp(&rank(b))
@@ -132,9 +150,22 @@ pub fn compare(a: (u64, &Item), b: (u64, &Item)) -> Ordering {
 pub struct Overview(BTreeMap<String, (u64, Hash)>);
 
 impl Overview {
-    pub fn of<'a>(items: impl IntoIterator<Item = &'a SealedItem>) -> Result<Self> {
+    /// Of the whole saved list, for a change that makes a new list key.
+    /// `chain` and `previous` are from before it. An entry that does not pass
+    /// [`check`] is refused: a removed device may have made it, and the new
+    /// overview would make it valid.
+    ///
+    /// A thief can also have put a false overview into the chain, so that good
+    /// entries do not pass. The app then shows these to the user and encrypts
+    /// those they want to keep again, under the new key.
+    pub fn of<'a>(
+        chain: &Chain,
+        previous: &Overview,
+        items: impl IntoIterator<Item = &'a SealedItem>,
+    ) -> Result<Self> {
         let mut all = BTreeMap::new();
         for item in items {
+            check(chain, previous, item)?;
             if all
                 .insert(item.id.clone(), (item.count, item.hash()))
                 .is_some()
@@ -163,6 +194,9 @@ impl Overview {
 /// Whether an entry from the hub may be used: it is under the current list
 /// key, or it is an old one that was there when that key was made. The hub
 /// checks changes in the same way.
+///
+/// The hub can still show an older version of an entry. Compare its count with
+/// what this device has, and send the newer one.
 pub fn check(chain: &Chain, overview: &Overview, item: &SealedItem) -> Result<()> {
     if item.key == *chain.key_id() {
         return Ok(());
@@ -183,7 +217,7 @@ mod tests {
     fn item(time: i64, text: &str) -> Item {
         Item {
             time,
-            content: Some(text.into()),
+            content: Some(Zeroizing::new(text.into())),
         }
     }
 
@@ -256,7 +290,8 @@ mod tests {
         let kept = seal("a", 2, "kept");
         let hidden = seal("b", 1, "hidden");
         let earlier = seal("a", 1, "earlier");
-        let overview = Overview::of([&kept, &hidden]).unwrap();
+        let nothing = Overview::default();
+        let overview = Overview::of(&chain, &nothing, [&kept, &hidden]).unwrap();
         assert_eq!(overview.entries().collect::<Vec<_>>(), [("a", 2), ("b", 1)]);
         entries.push(
             chain
@@ -276,8 +311,13 @@ mod tests {
         );
         // An overview the hub made up does not fit the chain.
         let later = seal("a", 3, "later");
-        let made_up = Overview::of([&later]).unwrap();
+        let made_up = Overview(BTreeMap::from([("a".into(), (3, later.hash()))]));
         assert_eq!(check(&chain, &made_up, &later), refused);
+        // Nor does the next removal make it valid.
+        let next = Overview::of(&chain, &overview, [&later, &hidden]);
+        assert_eq!(next.err(), Some(Error::NotInOverview));
+        let next = Overview::of(&chain, &overview, [&kept, &hidden]);
+        assert_eq!(next, Ok(overview.clone()));
 
         // The rest is encrypted again; whoever stayed can read both.
         let keys = chain.keys(&desktop).unwrap();
@@ -290,8 +330,17 @@ mod tests {
 
     #[test]
     fn an_entry_is_in_the_overview_once() {
-        let key = ListKey::new();
-        let a = SealedItem::seal(&key, &ACCOUNT, "a", 1, &item(0, "")).unwrap();
-        assert_eq!(Overview::of([&a, &a]).err(), Some(Error::Invalid));
+        let me = DeviceKeys::new();
+        let (chain, _) = Chain::start(&me, "Desktop").unwrap();
+        let key = chain.keys(&me).unwrap().pop().unwrap();
+        let a = SealedItem::seal(&key, chain.account(), "a", 1, &item(0, "")).unwrap();
+        let twice = Overview::of(&chain, &Overview::default(), [&a, &a]);
+        assert_eq!(twice.err(), Some(Error::Invalid));
+    }
+
+    #[test]
+    fn contents_do_not_get_into_logs() {
+        let shown = format!("{:?}", item(5, "secret"));
+        assert_eq!(shown, "Item { time: 5, .. }");
     }
 }

@@ -13,6 +13,7 @@ pub mod pairing;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use sha2::{Digest as _, Sha256};
+use zeroize::Zeroizing;
 
 pub type Hash = [u8; 32];
 pub type Result<T> = std::result::Result<T, Error>;
@@ -27,6 +28,8 @@ pub enum Error {
     NotAllowed,
     /// Does not follow the entry before it, or belongs to another account.
     WrongPlace,
+    /// Too many changes. The recovery key makes room again.
+    Full,
     /// Follows, but makes no sense: adds a device twice, removes one that is
     /// not there, or leaves nobody.
     Invalid,
@@ -50,6 +53,7 @@ impl std::fmt::Display for Error {
             Error::Signature => "a signature is wrong",
             Error::NotAllowed => "this device or key may not do that",
             Error::WrongPlace => "the entry does not fit the list of devices",
+            Error::Full => "too many changes to the list of devices, use the recovery key",
             Error::Invalid => "the change to the list of devices is not possible",
             Error::Branch => "the hub shows another list of devices than before",
             Error::Encryption => "the data cannot be decrypted",
@@ -80,6 +84,13 @@ fn random<const N: usize>() -> [u8; N] {
 
 fn encode(value: &impl Serialize) -> Vec<u8> {
     postcard::to_allocvec(value).expect("these types can always be encoded")
+}
+
+/// The same without leaving pieces in memory: `size` must be enough, as a
+/// buffer that grows is copied and not wiped.
+fn encode_secret(value: &impl Serialize, size: usize) -> Zeroizing<Vec<u8>> {
+    let bytes = postcard::to_extend(value, Vec::with_capacity(size));
+    Zeroizing::new(bytes.expect("these types can always be encoded"))
 }
 
 fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
