@@ -58,7 +58,10 @@ fn offers(address: &str) -> Result<(String, Vec<String>), String> {
     let mut version = String::new();
     for _ in 0..50 {
         let mut line = Vec::new();
-        (&mut r).take(1024).read_until(b'\n', &mut line).map_err(err)?;
+        (&mut r)
+            .take(1024)
+            .read_until(b'\n', &mut line)
+            .map_err(err)?;
         let line = String::from_utf8_lossy(&line).trim().to_string();
         if line.starts_with("SSH-") {
             version = line;
@@ -289,9 +292,7 @@ async fn terminal(handle: &Handle) -> Result<usize, String> {
 }
 
 async fn close(handle: Handle) {
-    let _ = handle
-        .disconnect(Disconnect::ByApplication, "", "en")
-        .await;
+    let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
     // Some switches allow only one connection at a time.
     tokio::time::sleep(Duration::from_secs(2)).await;
 }
@@ -306,7 +307,12 @@ async fn run(address: &str, report: &mut Report) {
         Ok((version, lists)) => {
             report.line(format!("Software: {version}"));
             // Client and server directions are nearly always the same.
-            for (name, i) in [("Key exchange", 0), ("Host key", 1), ("Cipher", 3), ("MAC", 5)] {
+            for (name, i) in [
+                ("Key exchange", 0),
+                ("Host key", 1),
+                ("Cipher", 3),
+                ("MAC", 5),
+            ] {
                 report.line(format!("  {name}: {}", lists[i]));
             }
         }
