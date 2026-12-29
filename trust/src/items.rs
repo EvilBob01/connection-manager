@@ -135,7 +135,10 @@ fn cipher(key: &ListKey) -> Aes256Gcm {
 /// devices decide alike.
 pub fn compare(a: (u64, &Item), b: (u64, &Item)) -> Ordering {
     let rank = |(count, item): (u64, &Item)| {
-        let content = hash("saved list content 1", &[&encode_secret(&item.content, item.size())]);
+        let content = hash(
+            "saved list content 1",
+            &[&encode_secret(&item.content, item.size())],
+        );
         (count, item.time, content)
     };
     rank(a).cmp(&rank(b))

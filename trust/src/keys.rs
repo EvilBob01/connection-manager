@@ -190,7 +190,7 @@ impl RecoveryKey {
 
     /// 56 letters and digits in groups of four; the last ones find typos.
     pub fn to_text(&self) -> Zeroizing<String> {
-        let mut bytes = Zeroizing::new(Vec::with_capacity(35));
+        let mut bytes = Zeroizing::new(Vec::<u8>::with_capacity(35));
         bytes.extend(&self.0[..]);
         bytes.extend(&self.check()[..CHECK]);
         let mut text = Zeroizing::new(String::with_capacity(70));
@@ -359,7 +359,14 @@ mod tests {
     fn misleading_names_and_weak_keys_are_refused() {
         let good = DeviceKeys::new().device("Bob's phone", Kind::App);
         assert_eq!(good.check(), Ok(()));
-        for name in ["", "  ", "a\nb", "phone\u{202E}xyz", "\u{3164}", &"x".repeat(65)] {
+        for name in [
+            "",
+            "  ",
+            "a\nb",
+            "phone\u{202E}xyz",
+            "\u{3164}",
+            &"x".repeat(65),
+        ] {
             let device = Device {
                 name: name.into(),
                 ..good.clone()
