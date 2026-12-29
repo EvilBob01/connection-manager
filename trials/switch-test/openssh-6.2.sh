@@ -12,7 +12,7 @@ if [ "$1" = build ]; then
   echo 'void arc4random_stir(void) {}' > stir.c && gcc -c stir.c
   # No sandbox: the one of 2013 does not know the system calls of today's libc.
   (cd openssh-6.2p2 && CFLAGS="-O1 -g -fcommon -w -std=gnu89" LIBS="$old/stir.o -ldl -lpthread -lcrypt" ./configure --prefix="$old/ssh" \
-    --with-ssl-dir="$old/ssl" --with-sandbox=no --without-zlib-version-check && make -s && make -s install-nosysconf) > ssh.log 2>&1 || { tail -30 ssh.log; exit 1; }
+    --with-ssl-dir="$old/ssl" --with-privsep-path="$old/empty" --with-sandbox=no --without-zlib-version-check && make -s && make -s install-nosysconf) > ssh.log 2>&1 || { tail -30 ssh.log; exit 1; }
   exit
 fi
 bin=$(realpath "$2")
@@ -21,8 +21,8 @@ password=$(openssl rand -hex 12)
 sudo useradd -m -s /bin/bash switchtest
 echo "switchtest:$password" | sudo chpasswd -c SHA512
 id sshd > /dev/null 2>&1 || sudo useradd -r -s /usr/sbin/nologin sshd
-sudo mkdir -p /var/empty
-sudo chmod 755 /var/empty "$HOME" "$old"
+sudo chown root "$old/empty"
+sudo chmod 755 "$old/empty" "$HOME" "$old"
 for t in rsa dsa ecdsa; do "$old/ssh/bin/ssh-keygen" -q -t $t -N '' -f $t; done
 sudo chown root rsa dsa ecdsa
 sudo "$old/ssh/sbin/sshd" -f /dev/null -p 2207 -h "$PWD/rsa" -h "$PWD/dsa" -h "$PWD/ecdsa" -o ListenAddress=127.0.0.1 \
