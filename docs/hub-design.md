@@ -4,6 +4,8 @@ Status: **approved by the owner on 2026-12-29, nothing built yet.** Written 2026
 2026-12-28 and 2026-12-29. It replaces the design of 2026-12-24, which described a different hub: one person's own
 machine, reached over SSH.
 
+How keys, logins and the encrypted list work in detail: [hub-security.md](hub-security.md) (draft).
+
 The approval covers the first release. Apps as hubs need another look before the second. Each part says where it comes from:
 
 - **Decided:** the owner said so.

@@ -34,7 +34,8 @@ In this order:
    2026-12-26. The older design (one person's machine, reached over SSH) no longer applies. The owner has answered
    most questions (2026-12-28 and 29); 11 can wait for the second release. The owner approved the design on 2026-12-29. Step 1 under
    *Releases* there has begun: the shared library is in `core/`. Still to do in it: the trials of iroh and of old
-   switches (both need the owner's devices), and the written description of keys and logins.
+   switches (both need the owner's devices), and the owner's approval of
+   [docs/hub-security.md](docs/hub-security.md), the design of keys and logins (drafted and reviewed 2026-12-29).
 2. The tmux trial in [docs/hub-setup.md](docs/hub-setup.md). The VM exists since 2026-12-24 and tmux on it survives
    a logout. Still to do: the owner's firewall rules and VPN, then the trial from the desktop and the phone, which
    also tests key logins from the phone on a real server.
