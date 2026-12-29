@@ -1,10 +1,10 @@
 # Design: the hub
 
-Status: **waiting for the owner's approval, nothing built.** Written 2026-12-26 at version 0.7.0, main decisions added
+Status: **approved by the owner on 2026-12-29, nothing built yet.** Written 2026-12-26 at version 0.7.0, main decisions added
 2026-12-28 and 2026-12-29. It replaces the design of 2026-12-24, which described a different hub: one person's own
 machine, reached over SSH.
 
-Do not start building before the owner has approved this document. Each part says where it comes from:
+The approval covers the first release. Apps as hubs need another look before the second. Each part says where it comes from:
 
 - **Decided:** the owner said so.
 - **Proposed:** a suggestion the owner has not confirmed.

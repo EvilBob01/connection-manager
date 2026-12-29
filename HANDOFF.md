@@ -32,7 +32,7 @@ Nothing is being built. In this order:
 
 1. The hub, a bastion and session sync server for many users: [docs/hub-design.md](docs/hub-design.md), rewritten
    2026-12-26. The older design (one person's machine, reached over SSH) no longer applies. The owner has answered
-   most questions (2026-12-28 and 29); 11 can wait for the second release. Do not start building before the owner approves the design.
+   most questions (2026-12-28 and 29); 11 can wait for the second release. The owner approved the design on 2026-12-29. Next is step 1 under *Releases* there.
 2. The tmux trial in [docs/hub-setup.md](docs/hub-setup.md). The VM exists since 2026-12-24 and tmux on it survives
    a logout. Still to do: the owner's firewall rules and VPN, then the trial from the desktop and the phone, which
    also tests key logins from the phone on a real server.
