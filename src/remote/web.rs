@@ -50,6 +50,19 @@ pub struct WsStream {
     outgoing: mpsc::UnboundedSender<Vec<u8>>,
 }
 
+pub type Stream = WsStream;
+
+/// Wait until the server has said something. There is no timer here, but
+/// SSH servers do not wait for the client.
+pub async fn server_first(stream: &mut Stream) {
+    if stream.pos >= stream.pending.len()
+        && let Some(bytes) = stream.incoming.next().await
+    {
+        stream.pending = bytes;
+        stream.pos = 0;
+    }
+}
+
 /// Open `url` and wait until the relay has accepted the connection.
 pub async fn connect(Address(url): &Address) -> Result<WsStream, String> {
     let ws = WebSocket::new(url).map_err(|e| format!("cannot open {url}: {e:?}"))?;

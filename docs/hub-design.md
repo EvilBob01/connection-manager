@@ -296,8 +296,9 @@ connection directly.
 - *A lost connection* is made again by the app, without running startup commands again.
 
 **SSH from the hub** has to keep users apart: each needs their own known host keys, and one shared `~/.ssh` will not
-do. The built-in client (`src/remote/ssh.rs`, russh) fits that better than the system's `ssh`, but may lack the
-outdated algorithms that old switches need. Test this early.
+do. The built-in client (`src/remote/ssh.rs`, russh) fits that better than the system's `ssh`. Its library was tried 2026-12-29 on a
+switch and two servers from about 2010 to 2013: it works with all three, one of them only with the session's option
+for outdated methods.
 
 **Sync** (decided 2026-12-29). Sessions, folders and snippets are synced; settings that belong to a device (font size, paths, commands)
 are not. Each entry has a time of last change: the newest wins, and the replaced version is kept for 30 days, in a list

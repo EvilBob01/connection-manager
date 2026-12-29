@@ -45,7 +45,14 @@ pub fn ssh_config() -> russh::client::Config {
     }
 }
 
-pub async fn connect(Address(host, port): &Address) -> Result<TcpStream, String> {
+pub type Stream = TcpStream;
+
+/// Wait until the server has said something, or a little while.
+pub async fn server_first(stream: &mut Stream) {
+    let _ = tokio::time::timeout(Duration::from_secs(5), stream.readable()).await;
+}
+
+pub async fn connect(Address(host, port): &Address) -> Result<Stream, String> {
     let host = host.trim_start_matches('[').trim_end_matches(']');
     let stream = tokio::time::timeout(Duration::from_secs(15), TcpStream::connect((host, *port)))
         .await

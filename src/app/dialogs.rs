@@ -771,6 +771,14 @@ fn session_form(
                 }
                 ui.end_row();
             }
+            if matches!(s.protocol, Protocol::Ssh | Protocol::Mosh) {
+                ui.label("Old devices");
+                ui.checkbox(&mut s.old_ssh, OLD_SSH).on_hover_text(
+                    "For old switches and servers that refuse the connection otherwise. \
+                     Someone on the network path could break these methods.",
+                );
+                ui.end_row();
+            }
             // The rest of the ssh options are for the ssh program.
             if s.protocol == Protocol::Ssh && !LITE {
                 ui.label("Options");

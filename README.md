@@ -53,6 +53,8 @@ carry over. The package and command are now `connection-manager`, so remove the 
 - **Protocols**:
   - **SSH**: runs the system `ssh`, so `~/.ssh/config`, keys, the agent and `known_hosts` keep working.
     Supports tunnels (`L`/`R`/`D`), X11 and agent forwarding, compression, keep-alive and extra arguments.
+    Old switches and servers may need the session's option *Allow old, weaker SSH methods* (all versions have it).
+    It turns on methods that someone on the network path could break, so use it only where it is needed.
   - **Telnet**: a built-in client, so no `telnet` program is needed (Windows doesn't ship one by default).
     It reports the window size and terminal type to the server, so full-screen programs fit the tab, and
     types the saved user name and password at the prompts. *Settings → Telnet* can switch to the

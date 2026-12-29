@@ -260,7 +260,9 @@ these words. A user for whom this matters uses the desktop or Android app.
 
 ## Sessions
 
-- **Private sessions:** the app checks the host key and logs in itself. The hub sees neither.
+- **Private sessions over SSH:** the app checks the host key and logs in itself. The hub sees neither the login nor the
+  contents. Telnet has no encryption, so a hub can read a private Telnet session in full, with its password. The app
+  says so.
 - **The first connection to a server through a hub** is the weak moment: the hub could show its own host key and read
   along. The app shows the fingerprint and says so. A host key that was learned only from a session kept on a hub must
   be confirmed before a private session relies on it.

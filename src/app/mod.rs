@@ -7,7 +7,9 @@ use egui_dock::{DockArea, DockState, Node, NodePath, Split, Style, TabViewer};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{FlowControl, Parity, Protocol, Session, Settings, Snippet, Store, new_id};
+use crate::config::{
+    FlowControl, OLD_SSH, Parity, Protocol, Session, Settings, Snippet, Store, new_id,
+};
 #[cfg(not(lite))]
 use crate::engine::Engine;
 use crate::gcm_import;

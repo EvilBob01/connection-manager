@@ -692,6 +692,15 @@ impl Engine {
         self.shared.exited.load(Ordering::Relaxed)
     }
 
+    /// Whether `text` is on the screen, also across a line break.
+    pub fn shows(&self, text: &str) -> bool {
+        use alacritty_terminal::index::{Column, Line, Point};
+        let term = self.term.lock().unwrap();
+        let start = Point::new(Line(0), Column(0));
+        let end = Point::new(term.bottommost_line(), term.last_column());
+        term.bounds_to_string(start, end).contains(text)
+    }
+
     pub fn is_exited(&mut self) -> bool {
         if !self.shared.exited.load(Ordering::Relaxed) && self.backend.exited() {
             self.shared.exited.store(true, Ordering::Relaxed);
@@ -915,6 +924,7 @@ mod tests {
         engine.resize(40, 10, 8, 16);
         feeder.feed(b"\x1b]0;router\x07ab\x1b[6n\x1b]52;c;aGk=\x07");
         assert_eq!(engine.title().as_deref(), Some("router"));
+        assert!(engine.shows("ab") && !engine.shows("router"));
         assert_eq!(engine.term.lock().unwrap().grid().columns(), 40);
         assert_eq!(*seen.0.lock().unwrap(), ["hi"]);
         assert!(seen.1.load(Ordering::Relaxed));

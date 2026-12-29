@@ -12,12 +12,12 @@ use std::sync::{Arc, Mutex};
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::{FutureExt as _, StreamExt as _};
 use russh::client::{self, AuthResult, KeyboardInteractiveAuthResponse};
-use russh::keys::HashAlg;
+use russh::keys::{Algorithm, HashAlg};
 use russh::keys::{PrivateKeyWithHashAlg, PublicKeyOrCertificate};
-use russh::{ChannelMsg, Disconnect, MethodKind, MethodSet};
+use russh::{ChannelMsg, Disconnect, MethodKind, MethodSet, Preferred, cipher, kex, mac};
 
 use super::{DIM, RED, RESET, keys, read_line, sys};
-use crate::config::{Session, SshKey};
+use crate::config::{OLD_SSH, Session, SshKey};
 use crate::engine::{Feeder, Remote};
 
 /// What the host key check found, reported once the handshake is over.
@@ -57,6 +57,95 @@ impl client::Handler for Client {
         *self.note.lock().unwrap() = Some(note);
         Ok(ok)
     }
+}
+
+const OLD_KEX: [kex::Name; 3] = [kex::DH_GEX_SHA1, kex::DH_G14_SHA1, kex::DH_G1_SHA1];
+const OLD_CIPHERS: [cipher::Name; 4] = [
+    cipher::AES_256_CBC,
+    cipher::AES_192_CBC,
+    cipher::AES_128_CBC,
+    cipher::TRIPLE_DES_CBC,
+];
+const OLD_MACS: [mac::Name; 2] = [mac::HMAC_SHA1_ETM, mac::HMAC_SHA1];
+
+/// The methods offered to the server, best first. Outdated ones only if the
+/// session allows them (`Session::old_ssh`).
+fn methods(old: bool) -> Preferred {
+    let mut p = Preferred::DEFAULT;
+    // The library leaves out the NIST curves. Servers of about 2011 to 2013
+    // have them, and they are much faster than the large groups.
+    let mut kex = p.kex.to_vec();
+    let after = kex
+        .iter()
+        .rposition(|k| k.as_ref().contains("25519"))
+        .map_or(0, |i| i + 1);
+    kex.splice(
+        after..after,
+        [
+            kex::ECDH_SHA2_NISTP256,
+            kex::ECDH_SHA2_NISTP384,
+            kex::ECDH_SHA2_NISTP521,
+        ],
+    );
+    // A SUSE server with OpenSSH 6.2 offers AES-GCM, but hangs up when it
+    // is used. So it comes last.
+    let mut ciphers = p.cipher.to_vec();
+    ciphers.sort_by_key(|c| c.as_ref().contains("gcm"));
+    let mut macs = p.mac.to_vec();
+    if old {
+        kex.extend(OLD_KEX);
+        ciphers.extend(OLD_CIPHERS);
+        macs.extend(OLD_MACS);
+        let mut keys = p.key.to_vec();
+        keys.push(Algorithm::Dsa);
+        p.key = keys.into();
+    }
+    p.kex = kex.into();
+    p.cipher = ciphers.into();
+    p.mac = macs.into();
+    p
+}
+
+async fn handshake<H>(
+    old: bool,
+    mut stream: sys::Stream,
+    handler: H,
+) -> Result<client::Handle<H>, russh::Error>
+where
+    H: client::Handler<Error = russh::Error> + 'static,
+{
+    let config = client::Config {
+        preferred: methods(old),
+        // The library asks for 3072 bits or more, which old devices lack.
+        gex: client::GexParams::new(2048, 2048, 8192)?,
+        ..sys::ssh_config()
+    };
+    // The library sends its version line at once. A Cisco ASR-920 often loses
+    // it if it arrives before the switch has sent its own, and then waits.
+    sys::server_first(&mut stream).await;
+    client::connect_stream(Arc::new(config), stream, handler).await
+}
+
+/// Why the handshake failed, with the way out if the server is just old.
+fn refused(target: &str, error: &russh::Error, old: bool) -> String {
+    if let russh::Error::NoCommonAlgo { theirs, .. } = error
+        && !old
+    {
+        let outdated = |name: &str| {
+            OLD_KEX.iter().any(|k| k.as_ref() == name)
+                || OLD_CIPHERS.iter().any(|c| c.as_ref() == name)
+                || OLD_MACS.iter().any(|m| m.as_ref() == name)
+                || name == "ssh-dss"
+        };
+        if theirs.iter().any(|t| outdated(t)) {
+            return format!(
+                "{target} only offers outdated methods ({}).\r\n\
+                 To allow them, edit the session and turn on \"{OLD_SSH}\".",
+                theirs.join(", ")
+            );
+        }
+    }
+    format!("SSH handshake with {target} failed: {error}")
 }
 
 /// The private keys saved in the app.
@@ -104,8 +193,7 @@ async fn session_loop(
         target: target.clone(),
         note: note.clone(),
     };
-    let config = Arc::new(sys::ssh_config());
-    let connected = client::connect_stream(config, stream, handler).await;
+    let connected = handshake(session.old_ssh, stream, handler).await;
     match note.lock().unwrap().take() {
         Some(KeyNote::New(fp)) => feeder.message(&format!(
             "{DIM}First connection to {target}: remembered its host key {fp}{RESET}"
@@ -121,7 +209,7 @@ async fn session_loop(
         }
         Some(KeyNote::Known) | None => {}
     }
-    let mut handle = connected.map_err(|e| format!("SSH handshake with {target} failed: {e}"))?;
+    let mut handle = connected.map_err(|e| refused(&target, &e, session.old_ssh))?;
 
     let user = if session.user.trim().is_empty() {
         match read_line(feeder, input, "login as: ", true, &mut size).await {
@@ -459,4 +547,120 @@ fn unsupported(methods: &MethodSet) -> String {
             ""
         }
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use russh::server;
+    use tokio::net::{TcpListener, TcpStream};
+
+    use super::*;
+
+    struct Server;
+    impl server::Handler for Server {
+        type Error = russh::Error;
+    }
+
+    /// Accepts any server and notes the cipher.
+    struct Anyone(Arc<Mutex<String>>);
+    impl client::Handler for Anyone {
+        type Error = russh::Error;
+
+        async fn check_server_key(
+            &mut self,
+            _: &PublicKeyOrCertificate,
+        ) -> Result<bool, Self::Error> {
+            Ok(true)
+        }
+
+        async fn kex_done(
+            &mut self,
+            _: Option<&[u8]>,
+            names: &russh::Names,
+            _: &mut client::Session,
+        ) -> Result<(), Self::Error> {
+            *self.0.lock().unwrap() = names.client_cipher.as_ref().to_string();
+            Ok(())
+        }
+    }
+
+    /// Connect to a server with these methods that, like a Cisco ASR-920,
+    /// loses what arrives before it has spoken. Returns the cipher.
+    fn try_server(preferred: Preferred, old: bool) -> Result<String, String> {
+        let config = Arc::new(server::Config {
+            preferred,
+            keys: vec![
+                russh::keys::PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap(),
+            ],
+            ..Default::default()
+        });
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            tokio::spawn(async move {
+                let (stream, _) = listener.accept().await.unwrap();
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                let _ = stream.try_read(&mut [0; 1024]);
+                if let Ok(session) = server::run_stream(config, stream, Server).await {
+                    let _ = session.await;
+                }
+            });
+            let stream = TcpStream::connect(address).await.unwrap();
+            let cipher = Arc::new(Mutex::new(String::new()));
+            tokio::time::timeout(
+                Duration::from_secs(20),
+                handshake(old, stream, Anyone(cipher.clone())),
+            )
+            .await
+            .expect("the server got no version line")
+            .map_err(|e| refused("switch:22", &e, old))?;
+            let cipher = cipher.lock().unwrap().clone();
+            Ok(cipher)
+        })
+    }
+
+    #[test]
+    fn old_switch_needs_the_option() {
+        let switch = Preferred {
+            kex: vec![kex::DH_G14_SHA1].into(),
+            cipher: vec![cipher::AES_128_CBC].into(),
+            mac: vec![mac::HMAC_SHA1].into(),
+            ..Preferred::DEFAULT
+        };
+        let message = try_server(switch.clone(), false).unwrap_err();
+        assert!(message.contains("diffie-hellman-group14-sha1"), "{message}");
+        assert!(message.contains(OLD_SSH), "{message}");
+        assert_eq!(try_server(switch, true).unwrap(), "aes128-cbc");
+    }
+
+    #[test]
+    fn older_server_works_without_the_option() {
+        let server = Preferred {
+            kex: vec![kex::DH_GEX_SHA256].into(),
+            cipher: vec![cipher::AES_256_GCM, cipher::AES_256_CTR].into(),
+            ..Preferred::DEFAULT
+        };
+        assert_eq!(try_server(server, false).unwrap(), "aes256-ctr");
+    }
+
+    #[test]
+    fn outdated_methods_only_when_allowed() {
+        let names = |p: &Preferred| -> Vec<String> {
+            let kex = p.kex.iter().map(|n| n.as_ref().to_string());
+            let ciphers = p.cipher.iter().map(|n| n.as_ref().to_string());
+            let macs = p.mac.iter().map(|n| n.as_ref().to_string());
+            kex.chain(ciphers).chain(macs).collect()
+        };
+        let weak = |n: &String| n.ends_with("sha1") || n.contains("sha1-") || n.contains("cbc");
+        assert!(!names(&methods(false)).iter().any(weak));
+        assert!(names(&methods(true)).iter().any(weak));
+        // The first choice stays the same.
+        assert_eq!(names(&methods(false))[0], names(&methods(true))[0]);
+    }
 }

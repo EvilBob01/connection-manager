@@ -175,6 +175,7 @@ pub fn build(s: &Session, settings: &Settings, sessions: &[Session]) -> Result<L
                 args.extend(["-i".into(), s.private_key.clone()]);
             }
             args.extend(split_args(&s.extra_args)?);
+            args.extend(old_ssh_args(s));
             args.push(s.host.clone());
             Ok(Launch::Pty {
                 program: settings.ssh_command.clone(),
@@ -315,7 +316,28 @@ pub fn ssh_common_args(s: &Session) -> Result<Vec<String>> {
             _ => {}
         }
     }
+    args.extend(old_ssh_args(s));
     Ok(args)
+}
+
+/// The outdated methods for `Session::old_ssh`, added to the ones ssh accepts
+/// anyway. They go after the user's own options, because ssh takes the first
+/// it finds. No DSA: OpenSSH 10 refuses to start when it is named.
+fn old_ssh_args(s: &Session) -> Vec<String> {
+    if !s.old_ssh {
+        return Vec::new();
+    }
+    [
+        "KexAlgorithms=+diffie-hellman-group-exchange-sha1,diffie-hellman-group14-sha1,diffie-hellman-group1-sha1",
+        "HostKeyAlgorithms=+ssh-rsa",
+        // The name before OpenSSH 8.5, which newer ones know too.
+        "PubkeyAcceptedKeyTypes=+ssh-rsa",
+        "Ciphers=+aes128-cbc,aes192-cbc,aes256-cbc,3des-cbc",
+        "MACs=+hmac-sha1",
+    ]
+    .iter()
+    .flat_map(|o| ["-o".to_string(), o.to_string()])
+    .collect()
 }
 
 const ASKPASS_FLAG: &str = "CONNECTION_MANAGER_ASKPASS";
@@ -550,6 +572,39 @@ mod tests {
             "Welcome to bob@web1\nbob@bastion's password:",
             "web1"
         ));
+    }
+
+    /// The installed ssh must know every method named, or it does not start.
+    #[test]
+    fn old_methods_are_known_to_ssh() {
+        let mut s = Session::new(Protocol::Ssh);
+        s.host = "h".into();
+        assert!(old_ssh_args(&s).is_empty());
+        s.old_ssh = true;
+        s.extra_args = "-o MACs=hmac-sha2-256".into();
+        let Launch::Pty { args, .. } = build(&s, &Settings::default(), &[]).unwrap() else {
+            panic!()
+        };
+        // Prints the settings it would use, and does not connect.
+        let Ok(out) = std::process::Command::new("ssh")
+            .arg("-G")
+            .args(&args)
+            .output()
+        else {
+            return;
+        };
+        let text = String::from_utf8_lossy(&out.stdout).to_lowercase();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let line = |name: &str| text.lines().find(|l| l.starts_with(name)).unwrap();
+        assert!(line("kexalgorithms ").contains("diffie-hellman-group1-sha1"));
+        assert!(line("kexalgorithms ").contains("curve25519-sha256"));
+        assert!(line("ciphers ").contains("3des-cbc"));
+        // The user's own option wins.
+        assert_eq!(line("macs ").trim(), "macs hmac-sha2-256");
     }
 
     #[test]
