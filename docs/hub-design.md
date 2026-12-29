@@ -225,7 +225,7 @@ will use hubs run by somebody else.
 rule 4. It includes services on the hub's own machine that accept local connections without a login. The
 installation guide must say so, so that whoever installs a hub can decide where to put it and use a firewall.
 
-Proposed:
+Also decided (2026-12-29):
 
 - **One encrypted port** for everything, with the same number for UDP and TCP. The app checks the hub's identity and
   warns if it changes. The desktop and Android apps learn that identity from the invitation, so the hub can make its
@@ -236,7 +236,7 @@ Proposed:
 - **SSH keys stay on the device** where possible: the hub passes the server's challenge to the app, which signs it,
   as an SSH agent does.
 - **A log** of who connected to what and when, for the administrator of a hub on a server. Never what was typed or
-  shown. An app that is a hub logs who was connected, but not where to.
+  shown. Each entry carries a hash of the one before it, so a changed or removed entry shows. An app that is a hub logs who was connected, but not where to.
 - **Failed logins are slowed down**, as hubs will be reachable from the internet.
 - **Attached devices are shown** in the terminal, so nobody watches unnoticed.
 - **The browser version** is a weaker case: its code comes from a web server, and whoever controls that can change
@@ -285,8 +285,9 @@ connection directly.
 do. The built-in client (`src/remote/ssh.rs`, russh) fits that better than the system's `ssh`, but may lack the
 outdated algorithms that old switches need. Test this early.
 
-**Sync.** Sessions, folders and snippets are synced; settings that belong to a device (font size, paths, commands)
-are not. Each entry has a time of last change: the newest wins, and the replaced version is kept for 30 days.
+**Sync** (decided 2026-12-29). Sessions, folders and snippets are synced; settings that belong to a device (font size, paths, commands)
+are not. Each entry has a time of last change: the newest wins, and the replaced version is kept for 30 days, in a list
+the user can see and restore from.
 Deleted entries leave a marker, or an old device would bring them back. `Session` already has a random `id` that
 survives renaming. The file format needs a version number, and older versions of the app must not lose data they do
 not know. The app keeps working from its own copy when the hub cannot be reached.
@@ -320,7 +321,7 @@ to be the hub.
 own devices can read them, not the hub, its administrator or anyone with its backups. If a user loses every device
 and the recovery key, they are lost.
 
-Proposed:
+Also decided (2026-12-29):
 
 - The rest of the session list is encrypted too, with names and addresses. The hub learns an address only when the
   user connects to it.
@@ -408,10 +409,8 @@ sessions that it cannot read, and serial ports of the server's own machine. Ours
 Ideas worth taking from Termix (proposed):
 
 - Each server is a separate account in the app, and data of two accounts never mixes.
-- When two devices change the same entry, the version that lost is kept in a list the user can see and restore from.
 - A session without a device attached ends after a time the administrator sets.
 - Removing a device or account also closes its open connections, within seconds.
-- Each entry of the log carries a hash of the one before it, so a changed or removed entry shows.
 
 Its published [security advisories](https://github.com/Termix-SSH/Termix/security/advisories) show what goes wrong in
 such a server. Each of these needs a test in ours:
@@ -455,4 +454,5 @@ Take ideas, not code. Copying from Termix would bring in the conditions of its l
 11. **Logging in to one's own app** (can wait until the second release): does a device of the same user need a password and code there too? Suggestion: no.
     Scanning a code that the other app shows on its screen is enough, as both devices are in the user's hands. Other
     people always need the full login.
-12. **The other proposals** above: is anything wrong? Accepted so far: *Logging in* and *Accounts*.
+12. **The other proposals** above: is anything wrong? Accepted so far: *Logging in*, *Accounts*,
+    *Security*, *Encrypted sync* and *Sync*.
