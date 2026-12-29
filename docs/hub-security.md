@@ -187,7 +187,8 @@ that has not. An old recovery key has to be destroyed, not only replaced.
   checked by itself when others have already been encrypted again.
 - From then on, the hub takes nothing more under the old key. What is there under the old key stays valid if it is in
   the overview. An entry that did not pass this check is not put into the next overview either, because a removed device
-  may have made it. Any trusted device encrypts it again with the new key, and can finish what another one left half done.
+  may have made it. Any trusted device encrypts the valid ones again with the new key, and can finish what another one
+  left half done.
 - Every device compares the overview with its own copy and sends what it has that is newer. This also shows whether a
   hub hid an entry.
 - A thief with a trusted device can put a false overview into the chain, and good entries then do not pass. The app shows
