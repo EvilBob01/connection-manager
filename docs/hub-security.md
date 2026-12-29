@@ -1,11 +1,10 @@
 # Design: keys and logins of the hub
 
-Status: **draft for the owner's approval, nothing built.** Written 2026-12-29. It works out how the decisions in
-[hub-design.md](hub-design.md) about logins, devices and encrypted sync are to be built. No login code is written before
-this is approved. It covers the first release: hubs on servers, not apps as hubs. A separate review looked for ways to
+Status: **approved by the owner on 2026-12-29, nothing built yet.** It works out how the decisions in
+[hub-design.md](hub-design.md) about logins, devices and encrypted sync are to be built. It covers the first release: hubs on servers, not apps as hubs. A separate review looked for ways to
 break it, in three rounds; what it found is worked in here.
 
-Questions for the owner are at the end.
+The decisions of the owner are at the end.
 
 ## In short
 
@@ -351,13 +350,10 @@ Each of these must fail safely:
   everybody's saved passwords.
 - **Passkeys:** see the main design.
 
-## Questions for the owner
+## Decided by the owner, 2026-12-29
 
-1. **No saved list in a browser that is not trusted:** the user types the address there. Suggested, because an approval
-   would leave the whole list on a strange computer. The main design says that the browser version syncs the list too;
-   this would limit that to trusted browsers.
-2. **Trusted browsers:** whoever runs the page's server could read and change the list. Offer them with that warning
-   (suggested), or leave them out of the first release?
-3. **Removing a device without a password:** a thief with an unlocked device could remove the user's others. The
-   recovery key repairs that. Suggested, because it makes a real loss quick to deal with.
-4. **Everything else:** is anything wrong?
+1. **No saved list in a browser that is not trusted.** The user types the address there. An approval would leave the whole
+   list on a strange computer.
+2. **Trusted browsers are offered,** with the warning that whoever runs the page's server can read and change the list.
+3. **Removing a device needs no password.** That makes a real loss quick to deal with. If a thief with an unlocked device
+   removes the user's others, the recovery key repairs it.
