@@ -28,11 +28,13 @@ key file picker opens. All against the local test server described below.
 
 ## Next
 
-Nothing is being built. In this order:
+In this order:
 
 1. The hub, a bastion and session sync server for many users: [docs/hub-design.md](docs/hub-design.md), rewritten
    2026-12-26. The older design (one person's machine, reached over SSH) no longer applies. The owner has answered
-   most questions (2026-12-28 and 29); 11 can wait for the second release. The owner approved the design on 2026-12-29. Next is step 1 under *Releases* there.
+   most questions (2026-12-28 and 29); 11 can wait for the second release. The owner approved the design on 2026-12-29. Step 1 under
+   *Releases* there has begun: the shared library is in `core/`. Still to do in it: the trials of iroh and of old
+   switches (both need the owner's devices), and the written description of keys and logins.
 2. The tmux trial in [docs/hub-setup.md](docs/hub-setup.md). The VM exists since 2026-12-24 and tmux on it survives
    a logout. Still to do: the owner's firewall rules and VPN, then the trial from the desktop and the phone, which
    also tests key logins from the phone on a real server.
@@ -86,10 +88,10 @@ These are independent; CI (`.github/workflows/ci.yml`) runs all of them.
 
 ```
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --workspace
-cargo clippy --all-targets --features mobile -- -D warnings
-cargo test --features mobile
+cargo clippy -p connection-manager -p connection-manager-core --all-targets --features mobile -- -D warnings
+cargo test -p connection-manager -p connection-manager-core --features mobile
 cargo clippy --target wasm32-unknown-unknown -- -D warnings
 ```
 

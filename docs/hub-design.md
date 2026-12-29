@@ -285,7 +285,7 @@ connection directly.
 - *Attaching:* it sends that state as ordinary terminal output (scrollback, screen, cursor, modes), then new output
   as it comes. Replaying the last bytes instead would be simpler, but breaks full-screen programs.
 - *Only the hub answers the terminal.* Programs ask for things such as the cursor position, and `Listener` in
-  `src/terminal.rs` writes the replies. If every attached device replied, the extra replies would arrive as typed
+  `core/src/engine.rs` writes the replies. If every attached device replied, the extra replies would arrive as typed
   text. Filling in saved passwords and running startup commands also happen once per session, not per device.
 - *Several devices of one user* see the same terminal and can all type. Its size follows the device used last.
 - *A slow device* must not hold up the rest: each has a limited queue, and one that falls behind gets the state
@@ -314,9 +314,9 @@ used, so that other servers may work too. It cannot keep sessions running or be 
 it. So that it fits later, the list is stored as separate encrypted entries and not as one file, which two devices
 could overwrite for each other.
 
-**In the code.** `config.rs`, `telnet.rs` and parts of `launch.rs` and `terminal.rs` have to move to a library crate
-that does not need egui, so the hub can use them on a machine without a display. In the app, a session on the hub is
-one more version of the `Backend` trait in `src/terminal.rs`.
+**In the code.** `core/` is a library crate that does not need egui, so the hub can use it on a machine without a display.
+It has the sessions, Telnet and the state of terminals. The built-in SSH client is still in `src/remote/`. In the app, a session on the hub is
+one more version of the `Backend` trait in `core/src/engine.rs`.
 
 **In the app.** Settings: the hubs with their logins, and whether this app is a hub. Session editor: the exit, *Keep
 running* (and where) or *Private*, and the list the session is saved in. Session list: a **Running** group with what is open on the hub. Closing a tab detaches; ending the session is a separate

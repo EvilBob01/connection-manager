@@ -404,15 +404,10 @@ when the repository has the secrets `ANDROID_KEYSTORE_BASE64` (the keystore file
 | `src/app/keys.rs` | Browser and Android versions: the window with the saved SSH keys |
 | `src/app/icons.rs` | Colour icons and the toolbar/icon buttons built from them |
 | `src/app/theme.rs` | Light and dark themes: button shapes, colours, spacing |
-| `src/terminal.rs` | Terminal widget: PTY/serial I/O, rendering, keyboard and mouse |
-| `src/telnet.rs` | Built-in Telnet client, over TCP or through `ssh -W` |
+| `src/terminal.rs` | Terminal widget: rendering, keyboard, mouse and touch |
 | `src/sftp.rs` | SFTP browser: drives the system `sftp`, file table |
-| `src/tunnel.rs` | Tunnel manager: saved forwards, `ssh -N` processes, status |
-| `src/sessionlog.rs` | Session logs: escape-code stripping, log files |
 | `src/shortcuts.rs` | Keyboard shortcut commands, defaults and parsing |
 | `src/x11.rs` | X11 forwarding on Windows: find or start an X server |
-| `src/launch.rs` | Session → command line (ssh/telnet args, RDP/VNC templates), askpass helper |
-| `src/config.rs` | Sessions, settings, TOML storage, password encryption |
 | `src/gcm_import.rs` | Reader for the original GCM config and its pyAES passwords |
 | `src/mobaxterm.rs` | Reader for MobaXterm `.mxtsessions` and `.mobaconf` exports |
 | `src/putty.rs` | Reader for PuTTY sessions (registry export, `.reg` files, `~/.putty/sessions`) |
@@ -420,7 +415,14 @@ when the repository has the secrets `ANDROID_KEYSTORE_BASE64` (the keystore file
 | `src/app/mobile.rs` | Android version: the phone layout and key row |
 | `src/remote/` | Browser and Android versions: SSH (russh) and Telnet, over the relay or directly |
 | `src/android.rs`, `android/` | Android version: entry point, Java activity (keyboard, clipboard, file picker), build script |
-| `src/webfs.rs` | Browser version: settings kept in localStorage |
+| `core/` | Library with everything that needs no window, meant to be shared with the planned hub: |
+| `core/src/engine.rs` | A session's connection and terminal state: PTY, serial and Telnet I/O, autofill |
+| `core/src/telnet.rs` | Built-in Telnet client, over TCP or through `ssh -W` |
+| `core/src/tunnel.rs` | Tunnel manager: saved forwards, `ssh -N` processes, status |
+| `core/src/sessionlog.rs` | Session logs: escape-code stripping, log files |
+| `core/src/launch.rs` | Session → command line (ssh/telnet args, RDP/VNC templates), askpass helper |
+| `core/src/config.rs` | Sessions, settings, TOML storage, password encryption |
+| `core/src/webfs.rs` | Browser version: settings kept in localStorage |
 | `relay/` | `connection-manager-relay`, the WebSocket-to-TCP relay |
 | `web/` | The web page and its build script |
 | `vendor/alacritty_terminal/` | alacritty_terminal, patched to build for the browser and Android |

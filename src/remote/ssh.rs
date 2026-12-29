@@ -18,7 +18,7 @@ use russh::{ChannelMsg, Disconnect, MethodKind, MethodSet};
 
 use super::{DIM, RED, RESET, keys, read_line, sys};
 use crate::config::{Session, SshKey};
-use crate::terminal::{Feeder, Remote};
+use crate::engine::{Feeder, Remote};
 
 /// What the host key check found, reported once the handshake is over.
 enum KeyNote {

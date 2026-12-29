@@ -1052,9 +1052,8 @@ dependencies = [
  "android_logger",
  "anyhow",
  "arboard",
- "argon2 0.5.3",
  "base64",
- "chrono",
+ "connection-manager-core",
  "dirs",
  "eframe",
  "egui_dock",
@@ -1065,10 +1064,7 @@ dependencies = [
  "getrandom 0.3.4",
  "jni 0.21.1",
  "js-sys",
- "libc",
  "log",
- "portable-pty",
- "rand 0.9.5",
  "rfd",
  "russh",
  "serde",
@@ -1077,13 +1073,36 @@ dependencies = [
  "sha2 0.10.9",
  "shlex 1.3.0",
  "tokio",
- "toml 0.9.12+spec-1.1.0",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "winresource",
+]
+
+[[package]]
+name = "connection-manager-core"
+version = "0.0.0"
+dependencies = [
+ "aes-gcm 0.10.3",
+ "alacritty_terminal",
+ "anyhow",
+ "argon2 0.5.3",
+ "base64",
+ "chrono",
+ "dirs",
+ "futures",
+ "libc",
+ "log",
+ "portable-pty",
+ "rand 0.9.5",
+ "serde",
+ "serialport",
+ "shlex 1.3.0",
+ "toml 0.9.12+spec-1.1.0",
+ "wasm-bindgen",
+ "web-sys",
  "web-time",
  "windows-sys 0.61.2",
- "winresource",
 ]
 
 [[package]]
