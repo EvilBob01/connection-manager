@@ -22,8 +22,9 @@ use futures::channel::mpsc::UnboundedReceiver;
 use futures::{FutureExt as _, StreamExt as _};
 
 use crate::config::{Protocol, Session, Settings, Store};
+use crate::engine::{Engine, Feeder, Remote};
 use crate::launch::Autofill;
-use crate::terminal::{Feeder, Remote, Terminal};
+use crate::terminal::{Terminal, screen};
 
 #[cfg(target_arch = "wasm32")]
 pub use sys::show_fatal;
@@ -40,15 +41,15 @@ pub fn open(ctx: &egui::Context, session: &Session, store: &Store) -> Result<Ter
     let address = sys::Address::new(settings, session.host.trim(), port);
     match session.protocol {
         Protocol::Ssh => {
-            let (term, feeder, input) =
-                Terminal::remote(ctx, Autofill::default(), settings.scrollback);
+            let (engine, feeder, input) =
+                Engine::remote(screen(ctx), Autofill::default(), settings.scrollback);
             let keys = ssh::Keys {
                 saved: store.ssh_keys.clone(),
                 locked: store.is_locked(),
             };
             let session = session.clone();
             sys::spawn(ssh::run(session, keys, address, feeder, input));
-            Ok(term)
+            Ok(Terminal::new(engine))
         }
         // Connecting directly instead could reach another machine.
         Protocol::Telnet if !session.gateway.trim().is_empty() => Err(anyhow!(
@@ -60,10 +61,11 @@ pub fn open(ctx: &egui::Context, session: &Session, store: &Store) -> Result<Ter
                 password: (!session.password.is_empty()).then(|| session.password.clone()),
                 host: None,
             };
-            let (term, feeder, input) = Terminal::remote(ctx, autofill, settings.scrollback);
+            let (engine, feeder, input) =
+                Engine::remote(screen(ctx), autofill, settings.scrollback);
             let target = format!("{}:{port}", session.host.trim());
             sys::spawn(telnet(target, address, feeder, input));
-            Ok(term)
+            Ok(Terminal::new(engine))
         }
         p => Err(anyhow!(
             "{} sessions are not available in this version",

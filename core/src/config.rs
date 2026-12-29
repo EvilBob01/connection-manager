@@ -58,17 +58,16 @@ impl Protocol {
     }
 
     /// The colour of this type's badge (assets/icons/proto-*.svg).
-    pub fn color(self) -> eframe::egui::Color32 {
-        let (r, g, b) = match self {
-            Protocol::Ssh => (59, 130, 246),
-            Protocol::Telnet => (113, 128, 154),
-            Protocol::Serial => (234, 88, 12),
-            Protocol::Rdp => (14, 165, 233),
-            Protocol::Vnc => (139, 92, 246),
-            Protocol::Local => (34, 163, 82),
-            Protocol::Mosh => (13, 148, 136),
-        };
-        eframe::egui::Color32::from_rgb(r, g, b)
+    pub fn color(self) -> [u8; 3] {
+        match self {
+            Protocol::Ssh => [59, 130, 246],
+            Protocol::Telnet => [113, 128, 154],
+            Protocol::Serial => [234, 88, 12],
+            Protocol::Rdp => [14, 165, 233],
+            Protocol::Vnc => [139, 92, 246],
+            Protocol::Local => [34, 163, 82],
+            Protocol::Mosh => [13, 148, 136],
+        }
     }
 
     pub fn default_port(self) -> u16 {
@@ -651,12 +650,20 @@ fn derive_key(password: &str, salt: &[u8; 16]) -> Result<[u8; 32]> {
     Ok(key)
 }
 
+/// Android: the app's private folder, which only the system knows. The app
+/// sets it at the start.
+#[cfg(target_os = "android")]
+pub static FILES_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
 pub fn config_dir() -> PathBuf {
     if cfg!(target_arch = "wasm32") {
         return PathBuf::from("connection-manager");
     }
     #[cfg(target_os = "android")]
-    return crate::android::files_dir();
+    return FILES_DIR
+        .get()
+        .cloned()
+        .unwrap_or_else(|| PathBuf::from("."));
     #[cfg(not(target_os = "android"))]
     dirs::config_dir()
         .unwrap_or_else(|| PathBuf::from("."))

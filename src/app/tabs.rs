@@ -55,7 +55,8 @@ impl TabViewer for Viewer<'_> {
         let marker = if exited {
             Color32::GRAY
         } else {
-            tab.session.protocol.color()
+            let [r, g, b] = tab.session.protocol.color();
+            Color32::from_rgb(r, g, b)
         };
         part("■ ", marker, false);
         if self.multiexec && tab.in_group {

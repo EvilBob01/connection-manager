@@ -8,6 +8,8 @@ use egui_dock::{DockArea, DockState, Node, NodePath, Split, Style, TabViewer};
 use serde::{Deserialize, Serialize};
 
 use crate::config::{FlowControl, Parity, Protocol, Session, Settings, Snippet, Store, new_id};
+#[cfg(not(lite))]
+use crate::engine::Engine;
 use crate::gcm_import;
 use crate::launch::{self, Launch};
 use crate::sftp::Browser;
@@ -428,30 +430,32 @@ impl App {
             }
         }
         let settings = &self.store.settings;
+        let screen = crate::terminal::screen(ctx);
         launch::build(session, settings, &self.store.sessions).and_then(|l| match l {
             Launch::Pty {
                 program,
                 args,
                 autofill,
-            } => Terminal::spawn_pty(ctx, &program, &args, &env, autofill, settings.scrollback)
-                .map(Some),
+            } => Engine::spawn_pty(screen, &program, &args, &env, autofill, settings.scrollback)
+                .map(|e| Some(Terminal::new(e))),
             Launch::Serial {
                 device,
                 settings: s,
-            } => Terminal::open_serial(ctx, &device, &s, settings.scrollback).map(Some),
+            } => Engine::open_serial(screen, &device, &s, settings.scrollback)
+                .map(|e| Some(Terminal::new(e))),
             Launch::Telnet {
                 host,
                 port,
                 autofill,
                 gateway,
-            } => Ok(Some(Terminal::open_telnet(
-                ctx,
+            } => Ok(Some(Terminal::new(Engine::open_telnet(
+                screen,
                 &host,
                 port,
                 gateway,
                 autofill,
                 settings.scrollback,
-            ))),
+            )))),
             Launch::External { program, args } => {
                 launch::spawn_external(&program, &args).map(|_| None)
             }

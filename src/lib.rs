@@ -5,23 +5,20 @@
 #[cfg(target_os = "android")]
 mod android;
 mod app;
-mod config;
 mod fonts;
 mod gcm_import;
-mod launch;
 mod mobaxterm;
 mod putty;
 #[cfg(lite)]
 mod remote;
-mod sessionlog;
 mod sftp;
 mod shortcuts;
-mod telnet;
 mod terminal;
-mod tunnel;
-#[cfg(target_arch = "wasm32")]
-mod webfs;
 mod x11;
+
+#[cfg(lite)]
+use connection_manager_core::telnet;
+use connection_manager_core::{config, engine, launch, tunnel};
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 const USAGE: &str = "usage: connection-manager [SESSION | [proto://][user@]host[:port]]...

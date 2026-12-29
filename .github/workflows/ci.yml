@@ -23,7 +23,7 @@ jobs:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       - run: cargo build --release --workspace
       - name: Check that the .exe has its icon and details
@@ -91,8 +91,8 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
       # The phone layout and its SSH client, in the form that runs on a desktop.
-      - run: cargo clippy --all-targets --features mobile -- -D warnings
-      - run: cargo test --features mobile
+      - run: cargo clippy -p connection-manager -p connection-manager-core --all-targets --features mobile -- -D warnings
+      - run: cargo test -p connection-manager -p connection-manager-core --features mobile
       # Signed with a throwaway key: for trying out, not for updates.
       - run: ./android/build.sh connection-manager-test.apk
         env:

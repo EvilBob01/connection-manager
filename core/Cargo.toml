@@ -1,0 +1,46 @@
+[package]
+name = "connection-manager-core"
+# Not published and shown nowhere: releases follow the version of the app.
+version = "0.0.0"
+publish = false
+edition = "2024"
+rust-version = "1.95"
+description = "Sessions and terminals of Connection Manager, without a window"
+license = "MIT"
+repository = "https://github.com/EvilBob01/connection-manager"
+
+[features]
+# Build the Android version's code on a desktop (see the app's Cargo.toml).
+mobile = []
+
+[dependencies]
+aes-gcm = "0.10"
+alacritty_terminal = "0.26"
+anyhow = "1"
+argon2 = "0.5"
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+dirs = "6"
+futures = "0.3"
+log = "0.4"
+rand = "0.9"
+serde = { version = "1", features = ["derive"] }
+shlex = "1"
+toml = "0.9"
+web-time = "1"
+
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
+portable-pty = "0.9"
+serialport = { version = "4", default-features = false }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "wasmbind"] }
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = ["Storage", "Window"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }

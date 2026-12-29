@@ -4,7 +4,6 @@
 //! Java passes touches and keys in on the UI thread; they wait in a queue
 //! that [`feed_input`] empties into egui at the start of each frame.
 
-use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 use android_activity::AndroidApp;
@@ -50,6 +49,9 @@ fn android_main(app: AndroidApp) {
             ),
     );
     std::panic::set_hook(Box::new(|info| log::error!("{info}")));
+    if let Some(dir) = app.internal_data_path() {
+        let _ = crate::config::FILES_DIR.set(dir);
+    }
     let _ = APP.set(app.clone());
     let options = eframe::NativeOptions {
         android_app: Some(app),
@@ -68,13 +70,6 @@ fn android_main(app: AndroidApp) {
     if let Err(e) = result {
         log::error!("could not start: {e}");
     }
-}
-
-/// The app's private folder.
-pub fn files_dir() -> PathBuf {
-    APP.get()
-        .and_then(|a| a.internal_data_path())
-        .unwrap_or_else(|| PathBuf::from("."))
 }
 
 /// Hand egui what has happened since the last frame.
