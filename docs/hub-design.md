@@ -1,7 +1,7 @@
 # Design: the hub
 
 Status: **waiting for the owner's approval, nothing built.** Written 2026-12-26 at version 0.7.0, main decisions added
-2026-12-28. It replaces the design of
+2026-12-28 and 2026-12-29. It replaces the design of
 2026-12-24, which described a different hub: one person's own machine, reached over SSH.
 
 Do not start building before the owner has approved this document. Each part says where it comes from:
@@ -33,6 +33,8 @@ browser ──┘              │ saved sessions  │         ├── RDP, VN
 
 It is public software: anyone may install a hub on any network, for themselves or for a team.
 
+An app can use several hubs or none, and can be a hub for other apps: see *Routes*.
+
 ## Rules (decided)
 
 1. **Many users.** Everyone has their own account and adds whatever devices they want to it.
@@ -55,6 +57,56 @@ session is marked private.
 
 **RDP, VNC and SFTP** (proposed) always pass through, whatever the setting, so they end with the device. The same goes
 for SSH sessions with tunnels or X11 forwarding, because those lead to programs on the device.
+
+## Routes
+
+**Decided** (2026-12-29):
+
+- One app can use several hubs, and can still connect directly without any.
+- An app can be a hub for other apps, and hubs can follow one another:
+
+```
+app ─────────────────────────────► remote system     direct
+app ──► hub ─────────────────────► remote system     through a hub
+app ──► app ─────────────────────► remote system     through another app
+app ──► app ──► hub ─────────────► remote system     through both
+```
+
+Proposed, for every route:
+
+- Each session has a route: direct, or a list of hubs in order. The user sets it, and no hub adds to it, so a
+  connection cannot go round in circles.
+- **The app logs in to every hub on the route itself**, with its own account and key there. The encrypted connection
+  to the second hub runs inside the one through the first. The first hub therefore sees the second one's address, but
+  not the login or the sessions, and the second one knows who is really connecting. No hub lends its access to
+  another user.
+- This needs little that is new: to the first hub, the second is one more destination of a private session.
+- Only the last hub on the route can keep a session running. The ones before it pass bytes on. If one of them goes
+  away, the session goes on at the last hub, and the app attaches again when a route is back.
+- Where a session is *saved* is a separate choice from its route: on this device only, or synced with one hub. Lists
+  of different hubs never mix. A device that has no account on a hub of the route says so and offers to log in.
+
+Proposed, for an app that is a hub:
+
+- It is the same hub code, from the shared library, started inside the app. It is off until the user turns it on, and
+  the app shows that it is on and who is connected.
+- The user of that app is its administrator. Another app is added with an invitation, as on any hub.
+- It offers private sessions, sessions that keep running, and its serial ports, for example a laptop with a console
+  cable. It does not offer sync and backup: a device that is often off is a poor place for the only copy.
+- Closing the app, sleep or a shutdown ends the sessions it keeps. The app asks before it closes.
+- **It opens the network of that computer** to whoever may connect, including a VPN it is on and services on the
+  computer itself. The app must say so when the user turns it on.
+
+| Version | Use hubs | Be a hub |
+|---|---|---|
+| Windows, Linux | Yes | Yes |
+| Android | Yes | Only while the app runs, with a permanent notification; mobile networks usually block incoming connections |
+| Browser | Yes | No: a web page cannot accept connections |
+
+**Limit:** the first app must be able to reach the second one, over the same network or a VPN. A home router or a
+firewall usually blocks it otherwise. The way round is for the second app to connect out to a hub that both use, which
+then passes the first one on: app → hub → app → remote system. That is not part of the decision and is left out of
+the first version unless the owner wants it.
 
 ## Logging in
 
@@ -94,7 +146,7 @@ would let strangers into the network of a hub on the internet.
 
 ## Not goals (proposed)
 
-- Moving a running session from one hub to another, or surviving a restart of the hub's machine.
+- Moving a running session from one hub to another (a route through several hubs is something else), or surviving a restart of the hub's machine.
 - Shells on the hub's own machine: an account on the hub is not an account on that machine.
 - Sharing sessions between users.
 
@@ -219,14 +271,15 @@ change later comes first, and problems show up before the end.
 
 1. Library crate without egui. No visible change.
 2. Encrypted connection, accounts, invitations, trusted devices.
-3. Private sessions: SSH, SFTP and Telnet, then RDP and VNC.
+3. Private sessions: SSH, SFTP and Telnet, then RDP and VNC. Several hubs, and routes through more than one.
 4. Sync and backup.
 5. Sessions that keep running, from the desktop, then Android and the browser.
 6. Serial ports and their permissions.
-7. Installation packages and guide, a security review, and a trial with a few real users. Then the release.
+7. The hub inside the app.
+8. Installation packages and guide, a security review, and a trial with a few real users. Then the release.
 
 Merging to `main` does not release anything by itself, but an ordinary app release made meanwhile would contain the
-unfinished parts. They must stay switched off, or on a branch, until step 7 is done.
+unfinished parts. They must stay switched off, or on a branch, until step 8 is done.
 
 Considered: bastion and sync first, or sessions that keep running first, each with the rest in a second version.
 
@@ -282,6 +335,8 @@ Take ideas, not code. Copying from Termix would bring in the conditions of its l
 | One user's load or a crash affects all | Limits per user; decide early whether each user gets a process |
 | Restoring the terminal state is subtly wrong | Compare the state before and after for recorded sessions (`vim`, `htop`, `less`, wide characters) |
 | Upgrading the hub ends its sessions | Never upgrade by itself while sessions are open; say how many there are |
+| An app left on as a hub is a forgotten way into a network | Off by default, shown while on, and every device that may connect is listed and can be removed |
+| Each hub on a route adds delay and one more thing that can fail | Show which hub on the route failed; measure two hubs early |
 | App and hub of different versions | A protocol version at the start; the hub supports the previous one |
 
 ## Open questions for the owner
@@ -291,7 +346,11 @@ Take ideas, not code. Copying from Termix would bring in the conditions of its l
 3. *Answered:* the **first version** has everything; see *First version*.
 4. *Answered:* **encrypted sync**, which the hub cannot read; see *Encrypted sync*.
 5. *Answered:* **serial ports**, turned on and assigned by an administrator; see *Serial ports*.
-6. **Several hubs, and none:** a hub reaches only what its own network reaches. Can one app use several hubs, say one
-   at work and one at home, and still connect directly without a hub? If so, each session needs to say which way it
-   goes, and which hub keeps it.
-7. **The other proposals** above: is anything wrong?
+6. *Answered:* **several hubs, and none**. Apps can also be hubs for each other; see *Routes*.
+7. **Who may connect to an app that is a hub:** only devices of the same user, or other people too? Suggestion: only
+   the user's own devices in the first version. A hub on a server is the better place for a team, as it is always on
+   and has an administrator.
+8. **Separate organizations:** should one hub be able to serve several that cannot see each other's users, devices,
+   serial ports or logs? Suggestion: yes, built into the stored data from the start, because it is hard to add later.
+   A hub with one organization would show nothing of it. They would still share the hub's network (rule 4).
+9. **The other proposals** above: is anything wrong?
