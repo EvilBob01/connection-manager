@@ -975,7 +975,6 @@ fn key_bytes(key: Key, m: Modifiers, mode: TermMode) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::launch::Autofill;
 
     #[test]
     fn keys() {
@@ -1012,6 +1011,7 @@ mod tests {
     #[cfg(not(lite))]
     #[test]
     fn input_method() {
+        use crate::launch::Autofill;
         let ctx = egui::Context::default();
         let engine =
             Engine::spawn_pty(screen(&ctx), "cat", &[], &[], Autofill::default(), 100).unwrap();

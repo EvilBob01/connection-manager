@@ -1091,6 +1091,7 @@ dependencies = [
  "chrono",
  "dirs",
  "futures",
+ "js-sys",
  "libc",
  "log",
  "portable-pty",
