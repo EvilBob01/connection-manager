@@ -31,8 +31,8 @@ key file picker opens. All against the local test server described below.
 Nothing is being built. In this order:
 
 1. The hub, a bastion and session sync server for many users: [docs/hub-design.md](docs/hub-design.md), rewritten
-   2026-12-26. The older design (one person's machine, reached over SSH) no longer applies. It ends with questions
-   for the owner. Do not start building before the owner says so.
+   2026-12-26. The older design (one person's machine, reached over SSH) no longer applies. The owner has answered
+   most questions (2026-12-28 and 29); 11 can wait for the second release. The owner approved the design on 2026-12-29. Next is step 1 under *Releases* there.
 2. The tmux trial in [docs/hub-setup.md](docs/hub-setup.md). The VM exists since 2026-12-24 and tmux on it survives
    a logout. Still to do: the owner's firewall rules and VPN, then the trial from the desktop and the phone, which
    also tests key logins from the phone on a real server.
@@ -55,6 +55,20 @@ versions; MobaXterm import of other shells and serial settings, which needs a sa
 - The hub is public software for many users, with its own accounts and strong authentication. Only Connection
   Manager talks to it, it is not an SSH server, and it does not limit where users connect (2026-12-26).
 - Each session either keeps running on the hub (the default) or is private and only passes through (2026-12-26).
+- Hub, 2026-12-28: login with trusted devices (password and code once, then the device's own key); accounts by
+  invitation; saved passwords and keys synced encrypted, unreadable to the hub; serial ports assigned by an
+  administrator. Termix does much of this already; the owner chose to build our
+  own anyway and take ideas, not code, from it.
+- Hub, 2026-12-29: one app can use several hubs or none, an app can itself be a hub for other apps, and routes can go
+  through more than one (app → app → hub → remote system). Sessions keep running and session lists sync between apps
+  too; the browser version syncs but cannot be a hub. One organization per hub; federation of hubs may come later.
+  Other people may connect to an app that is a hub, by invitation. Their sessions only pass through it.
+- Hub, 2026-12-29: programs find a direct path to each other where they can, with the hub's help, and otherwise go through
+  a broker that cannot read them. QUIC over UDP, TCP as the fallback; iroh is the candidate and has to be tried first.
+  Syncing the list with Nextcloud comes after the first version.
+- Hub, 2026-12-29: a serial port is shared by everyone who may use it; MultiExec works across direct and hub sessions;
+  neither hub nor app upgrades without a person agreeing; file transfers that go on without the device come later.
+- Hub, 2026-12-29: the first release is the complete hub on a server; apps as hubs come in the second release.
 
 ## Rules
 
