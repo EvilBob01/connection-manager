@@ -156,7 +156,7 @@ Proposed:
 **Decided** (2026-12-28): trusted devices. A new device logs in once with the user's password and a one-time code from
 an authenticator app. After that it uses a key of its own, so it can reconnect without asking.
 
-Proposed:
+Also decided (2026-12-29):
 
 - The device makes its key itself, and the private part never leaves it. The hub stores only the public part.
 - Users see a list of their devices and can remove one, which ends its access at once.
@@ -176,7 +176,7 @@ resist phishing best, but are tied to a domain name that a hub on a private netw
 **Decided** (2026-12-28): by invitation. An administrator sends a one-time invitation, and the person sets their own
 password and code. An account opens the network the hub is on, so nobody can register without one.
 
-Proposed:
+Also decided (2026-12-29):
 
 - An invitation works once, for one person, and expires after a few days. The administrator can cancel it.
 - It is a link or QR code that also carries the hub's address and identity, so the app sets itself up and notices
@@ -455,4 +455,4 @@ Take ideas, not code. Copying from Termix would bring in the conditions of its l
 11. **Logging in to one's own app** (can wait until the second release): does a device of the same user need a password and code there too? Suggestion: no.
     Scanning a code that the other app shows on its screen is enough, as both devices are in the user's hands. Other
     people always need the full login.
-12. **The other proposals** above: is anything wrong?
+12. **The other proposals** above: is anything wrong? Accepted so far: *Logging in* and *Accounts*.
