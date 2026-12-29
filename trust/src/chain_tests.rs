@@ -89,11 +89,11 @@ fn everybody_in_the_list_gets_the_key_and_nobody_else() {
     assert_eq!(u.chain.keys(&u.desktop).unwrap().len(), 2);
     assert_eq!(u.chain.keys_with_recovery(&u.recovery).unwrap().len(), 2);
 
-    // It may come back after a new approval, and gets only the new key.
+    // It may come back after a new approval. The old key it had anyway.
     push(&mut u.chain, |c| c.add(&u.desktop, app(&u.phone, "Phone")));
     let keys = u.chain.keys(&u.phone).unwrap();
-    assert_eq!(keys.len(), 1);
-    assert_eq!(keys[0].id(), *u.chain.key_id());
+    let ids: Vec<_> = keys.iter().map(ListKey::id).collect();
+    assert_eq!(ids, [first, *u.chain.key_id()]);
 }
 
 #[test]
@@ -185,7 +185,7 @@ fn a_key_that_is_not_the_one_in_the_chain_is_noticed() {
     let u = user();
     let desktop = app(&u.desktop, "Desktop");
     // A device that lies about the key it hands out.
-    let mut key = key_for(&u.chain, &[desktop.clone()]);
+    let mut key = key_for(&u.chain, std::slice::from_ref(&desktop));
     key.id[0] ^= 1;
     let s = &u.chain.state;
     let place = place(&s.account, s.length, &s.last, &key.id, &u.desktop.id());
@@ -256,7 +256,7 @@ fn a_hub_cannot_make_up_a_chain() {
     let device = app(&hub, "Desktop");
     let recovery = u.recovery.public();
     let next = (u.chain.account(), 0, &NOTHING);
-    let key = State::new_key(next, &[device.clone()], &recovery, NOTHING).unwrap();
+    let key = State::new_key(next, std::slice::from_ref(&device), &recovery, NOTHING).unwrap();
     let body = Body {
         account: *u.chain.account(),
         number: 0,

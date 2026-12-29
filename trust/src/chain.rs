@@ -150,22 +150,22 @@ impl State {
     }
 
     /// Check one entry completely and return the state after it.
-    fn after(before: Option<&State>, bytes: &[u8]) -> Result<State> {
+    fn after(before: Option<State>, bytes: &[u8]) -> Result<State> {
         if bytes.len() > MAX_ENTRY {
             return Err(Error::Malformed);
         }
         let signed: Signed = decode(bytes)?;
         let body: Body = decode(&signed.body)?;
-        let (length, last) = before.map_or((0, [0; 32]), |s| (s.length, s.last));
+        let (length, last) = before.as_ref().map_or((0, [0; 32]), |s| (s.length, s.last));
         if body.number != length
             || body.previous != last
-            || before.is_some_and(|s| s.account != body.account)
+            || before.as_ref().is_some_and(|s| s.account != body.account)
         {
             return Err(Error::WrongPlace);
         }
 
         // Who has to sign, going by the state before the entry.
-        let signers = match (before, body.by, &body.change) {
+        let signers = match (&before, body.by, &body.change) {
             (
                 None,
                 By::Device(id),
@@ -195,7 +195,7 @@ impl State {
         }
 
         let mut state = match (before, &body.change) {
-            (Some(s), _) => s.clone(),
+            (Some(s), _) => s,
             (None, Change::Start { recovery, .. }) => State {
                 account: body.account,
                 length: 0,
@@ -221,10 +221,12 @@ impl State {
                 key,
             } => {
                 check_public(&recovery.id, &recovery.receive)?;
+                device.check()?;
                 self.devices = vec![device.clone()];
                 Some(key)
             }
             Change::Add { device, sealed } => {
+                device.check()?;
                 self.devices.push(device.clone());
                 let key = self.keys.last_mut().ok_or(Error::Invalid)?;
                 key.sealed.push(SealedFor {
@@ -270,6 +272,10 @@ impl State {
                 if *number <= self.repairs {
                     return Err(Error::Invalid);
                 }
+                if devices.len() > MAX_DEVICES {
+                    return Err(Error::Invalid);
+                }
+                devices.iter().try_for_each(Device::check)?;
                 self.repairs = *number;
                 self.devices = devices.clone();
                 Some(key)
@@ -289,7 +295,6 @@ impl State {
         }
         let mut public = BTreeSet::from([self.recovery.id, self.recovery.receive]);
         for d in &self.devices {
-            d.check()?;
             if !public.insert(d.id) || !public.insert(d.receive) {
                 return Err(Error::Invalid);
             }
@@ -399,30 +404,25 @@ impl Chain {
         Ok(chain)
     }
 
-    fn follow(start: Option<Chain>, entries: &[Vec<u8>]) -> Result<Self> {
-        let known = start.as_ref().map_or(0, |c| c.entries.len());
-        if entries.len() > MAX_ENTRIES - known.min(MAX_ENTRIES) {
+    fn follow(start: Option<Chain>, more: &[Vec<u8>]) -> Result<Self> {
+        let (mut entries, mut hashes, mut state) = match start {
+            Some(c) => (c.entries, c.hashes, Some(c.state)),
+            None => Default::default(),
+        };
+        if entries.len() + more.len() > MAX_ENTRIES {
             return Err(Error::Malformed);
         }
-        let mut chain = start;
-        for bytes in entries {
-            let state = State::after(chain.as_ref().map(|c| &c.state), bytes)?;
-            match &mut chain {
-                None => {
-                    chain = Some(Self {
-                        entries: vec![bytes.clone()],
-                        hashes: vec![state.last],
-                        state,
-                    });
-                }
-                Some(c) => {
-                    c.entries.push(bytes.clone());
-                    c.hashes.push(state.last);
-                    c.state = state;
-                }
-            }
+        for bytes in more {
+            let next = State::after(state, bytes)?;
+            entries.push(bytes.clone());
+            hashes.push(next.last);
+            state = Some(next);
         }
-        chain.ok_or(Error::Malformed)
+        Ok(Self {
+            entries,
+            hashes,
+            state: state.ok_or(Error::Malformed)?,
+        })
     }
 
     /// Compare with the chain that the other side shows, and take over what
@@ -628,7 +628,7 @@ impl Chain {
         self.write(
             By::Recovery,
             Change::Repair {
-                number: self.state.repairs + 1,
+                number: self.state.repairs.saturating_add(1),
                 devices: stay.to_vec(),
                 key: list_key,
             },
@@ -657,7 +657,7 @@ impl Chain {
         };
         let entry = sign(&body, signers);
         // Never hand out an entry that others would refuse.
-        State::after(Some(&self.state), &entry)?;
+        State::after(Some(self.state.clone()), &entry)?;
         Ok(entry)
     }
 

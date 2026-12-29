@@ -59,10 +59,14 @@ fn is_misleading(c: char) -> bool {
 
 pub(crate) fn check_public(sign: &[u8; 32], receive: &[u8; 32]) -> Result<()> {
     let key = VerifyingKey::from_bytes(sign).map_err(|_| Error::Malformed)?;
-    if key.is_weak() || BoxPublic::from_bytes(receive).is_err() {
+    if key.is_weak() {
         return Err(Error::Malformed);
     }
-    Ok(())
+    // A key that nothing can be encrypted for would block every later change
+    // of the list key. Trying is the only check the library offers.
+    seal(receive, &[0; 32], &ListKey(Zeroizing::new([0; 32])))
+        .map(|_| ())
+        .map_err(|_| Error::Malformed)
 }
 
 /// Signing and receiving, for a device or for recovery.
@@ -355,9 +359,15 @@ mod tests {
             };
             assert_eq!(device.check(), Err(Error::Malformed), "{name:?}");
         }
-        let mut weak = good;
-        weak.id = [0; 32];
-        weak.id[0] = 1;
-        assert_eq!(weak.check(), Err(Error::Malformed));
+        for n in [0, 1] {
+            let mut point = [0; 32];
+            point[0] = n;
+            let mut weak = good.clone();
+            weak.id = point;
+            assert_eq!(weak.check(), Err(Error::Malformed));
+            let mut weak = good.clone();
+            weak.receive = point;
+            assert_eq!(weak.check(), Err(Error::Malformed));
+        }
     }
 }
