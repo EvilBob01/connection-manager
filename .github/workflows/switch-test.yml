@@ -41,3 +41,23 @@ jobs:
             trials/switch-test/target/release/switch-test
             trials/switch-test/target/release/switch-test.exe
       - run: cargo fmt --check
+
+  # A real OpenSSH 6.2, which a server of the owner runs.
+  openssh-6-2:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: trials/switch-test
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: trials/switch-test
+      - uses: actions/cache@v4
+        with:
+          path: ~/old
+          key: openssh-6.2p2-openssl-1.0.2u
+      - run: bash openssh-6.2.sh build & cargo build --release & wait %1 && wait %2
+      - run: bash openssh-6.2.sh try target/release/switch-test

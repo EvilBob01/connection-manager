@@ -153,6 +153,44 @@ fn with_old(group_exchange: bool) -> Preferred {
     p
 }
 
+/// For a server that shares methods with us and still hangs up: the same
+/// again, each time without one suspect.
+fn suspects() -> Vec<(&'static str, Preferred)> {
+    let base = with_old(false);
+    let mut no_gcm = base.clone();
+    let mut ciphers = base.cipher.to_vec();
+    ciphers.retain(|c| !c.as_ref().contains("gcm"));
+    no_gcm.cipher = ciphers.into();
+    let mut no_ecdsa = base.clone();
+    let mut keys = base.key.to_vec();
+    keys.retain(|k| !matches!(k, Algorithm::Ecdsa { .. }));
+    no_ecdsa.key = keys.into();
+    let mut no_etm = base.clone();
+    let mut macs = base.mac.to_vec();
+    macs.retain(|m| !m.as_ref().contains("etm"));
+    no_etm.mac = macs.into();
+    let mut no_ecdh = base.clone();
+    let mut kex = base.kex.to_vec();
+    kex.retain(|k| !k.as_ref().contains("ecdh") && !k.as_ref().contains("curve"));
+    no_ecdh.kex = kex.into();
+    let mut no_extensions = base.clone();
+    let mut kex = base.kex.to_vec();
+    kex.retain(|k| !k.as_ref().starts_with("ext-info") && !k.as_ref().starts_with("kex-strict"));
+    no_extensions.kex = kex.into();
+    let mut oldest = no_ecdsa.clone();
+    oldest.kex = vec![kex::DH_G14_SHA1, kex::DH_G1_SHA1].into();
+    oldest.cipher = vec![cipher::AES_128_CTR, cipher::AES_128_CBC].into();
+    oldest.mac = vec![mac::HMAC_SHA1].into();
+    vec![
+        ("without AES-GCM", no_gcm),
+        ("without ECDSA host keys", no_ecdsa),
+        ("without ETM MACs", no_etm),
+        ("without elliptic curve key exchange", no_ecdh),
+        ("without protocol extensions", no_extensions),
+        ("only the oldest methods", oldest),
+    ]
+}
+
 #[derive(Default, Clone)]
 struct Seen {
     fingerprint: String,
@@ -215,10 +253,14 @@ async fn connect(address: &str, preferred: Preferred) -> Result<(Handle, Seen), 
     };
     let handle = tokio::time::timeout(PATIENCE, connecting)
         .await
-        .map_err(|_| "no answer within a minute".to_string())?
-        .map_err(|e| e.to_string())?;
+        .map_err(|_| "no answer within a minute".to_string())
+        .and_then(|r| r.map_err(|e| e.to_string()));
     let seen = seen.lock().unwrap().clone();
-    Ok((handle, seen))
+    match handle {
+        Ok(handle) => Ok((handle, seen)),
+        Err(e) if seen.methods.is_empty() => Err(e),
+        Err(e) => Err(format!("{e} (after agreeing on {})", seen.methods)),
+    }
 }
 
 /// The hub design needs this: a device that only gets the server's key,
@@ -335,11 +377,20 @@ async fn run(address: &str, report: &mut Report) {
     }
 
     let mut works = None;
-    for (name, preferred) in [
+    let mut tries = vec![
         ("Today's app", todays()),
         ("With old methods", with_old(true)),
         ("With old methods, no group exchange", with_old(false)),
-    ] {
+    ];
+    tries.extend(suspects());
+    for (i, (name, preferred)) in tries.into_iter().enumerate() {
+        // Go through all the suspects, but only if nothing before them worked.
+        if i == 3 && works.is_some() {
+            break;
+        }
+        if i < 3 && works.is_some() {
+            continue;
+        }
         match connect(address, preferred.clone()).await {
             Ok((handle, seen)) => {
                 report.line(format!("{name}: WORKS ({})", seen.methods));
@@ -349,8 +400,7 @@ async fn run(address: &str, report: &mut Report) {
                     Err(e) => report.line(format!("  Server signature check: FAILS: {e}")),
                 }
                 close(handle).await;
-                works = Some((preferred, seen.fingerprint));
-                break;
+                works.get_or_insert((preferred, seen.fingerprint));
             }
             Err(e) => report.line(format!("{name}: FAILS: {e}")),
         }
