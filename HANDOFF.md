@@ -62,6 +62,7 @@ versions; MobaXterm import of other shells and serial settings, which needs a sa
 - Hub, 2026-12-29: one app can use several hubs or none, an app can itself be a hub for other apps, and routes can go
   through more than one (app → app → hub → remote system). Sessions keep running and session lists sync between apps
   too; the browser version syncs but cannot be a hub. One organization per hub; federation of hubs may come later.
+  Other people may connect to an app that is a hub, by invitation.
 
 ## Rules
 

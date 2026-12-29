@@ -75,6 +75,7 @@ app ──► app ──► hub ─────────────► remot
 - Sessions keep running through an app as they do through a hub, on every one of these routes except the direct one.
 - The session list syncs between apps that connect to each other, without a hub on a server.
 - The browser version cannot accept connections, but it syncs the session list too.
+- Other people may connect to an app that is a hub, not only devices of its own user.
 
 Proposed, for every route:
 
@@ -88,13 +89,20 @@ Proposed, for every route:
 - Only the last hub on the route can keep a session running. The ones before it pass bytes on. If one of them goes
   away, the session goes on at the last hub, and the app attaches again when a route is back.
 - Where a session is *saved* is a separate choice from its route: on this device only, or in one synced list. A user
-  can have several lists, such as one for work and one for home, and they never mix. A device that has no account on a hub of the route says so and offers to log in.
+  can have several lists, such as one for work and one for home, and they never mix. A device that has no account on a hub of the
+  route says so and offers to log in.
 
 Proposed, for an app that is a hub:
 
 - It is the same hub code, from the shared library, started inside the app. It is off until the user turns it on, and
   the app shows that it is on and who is connected.
-- The user of that app is its administrator. Another app is added with an invitation, as on any hub.
+- The user of that app is its administrator. Nobody can connect without an invitation, as on any hub, and it says
+  whether it is for another device of the same user or for another person.
+- Another person gets an account of their own, with the same login as on any hub. They see neither the sessions nor the
+  list of the app's user, or of anyone else. Lists sync only between devices of one person.
+- The app's user can see the sessions that others keep running there, including passwords typed in them, as on any hub
+  (see *Security*). The invitation tells the other person so before they accept.
+- The app's user sees who is connected and to what, and can end a session or remove a person at once.
 - It offers what a hub offers: private sessions, sessions that keep running, sync, and its serial ports, for example a
   laptop with a console cable.
 - **Closing the window does not end the sessions it keeps.** The hub part goes on in the background, with an icon that
@@ -379,8 +387,6 @@ Take ideas, not code. Copying from Termix would bring in the conditions of its l
 4. *Answered:* **encrypted sync**, which the hub cannot read; see *Encrypted sync*.
 5. *Answered:* **serial ports**, turned on and assigned by an administrator; see *Serial ports*.
 6. *Answered:* **several hubs, and none**. Apps can also be hubs for each other; see *Routes*.
-7. **Who may connect to an app that is a hub:** only devices of the same user, or other people too? Suggestion: only
-   the user's own devices in the first version. A hub on a server is the better place for a team, as it is always on
-   and has an administrator. Lists sync only between devices of the same user either way.
+7. *Answered:* **who may connect to an app that is a hub**: other people too; see *Routes*.
 8. *Answered:* **organizations**: one per hub; see *Organizations*.
 9. **The other proposals** above: is anything wrong?
