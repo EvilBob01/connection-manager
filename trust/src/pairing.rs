@@ -237,7 +237,13 @@ mod tests {
         let mut entries = chain.entries().to_vec();
         entries.push(approval.confirmed(&old, &chain, Kind::App).unwrap());
         let seen = joined.check(&entries).unwrap();
-        assert_eq!(seen.devices(), [old.device("Desktop", Kind::App), new.device("Phone", Kind::App)]);
+        assert_eq!(
+            seen.devices(),
+            [
+                old.device("Desktop", Kind::App),
+                new.device("Phone", Kind::App)
+            ]
+        );
         let (a, b) = (chain.keys(&old).unwrap(), seen.keys(&new).unwrap());
         assert_eq!(a.last().unwrap().id(), b.last().unwrap().id());
     }

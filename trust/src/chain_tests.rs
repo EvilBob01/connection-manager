@@ -764,9 +764,13 @@ fn a_list_key_sealed_for_another_place_is_not_used() {
 fn changes_are_counted_until_the_recovery_key_is_used() {
     let mut u = user();
     assert_eq!(u.chain.state.changes, 2);
-    push(&mut u.chain, |c| c.remove(&u.desktop, &[u.phone.id()], NOTHING));
+    push(&mut u.chain, |c| {
+        c.remove(&u.desktop, &[u.phone.id()], NOTHING)
+    });
     assert_eq!(u.chain.state.changes, 3);
-    push(&mut u.chain, |c| c.replace_recovery(&u.recovery, NOTHING).map(|(e, _)| e));
+    push(&mut u.chain, |c| {
+        c.replace_recovery(&u.recovery, NOTHING).map(|(e, _)| e)
+    });
     assert_eq!(u.chain.state.changes, 0);
 }
 
@@ -778,7 +782,10 @@ fn a_new_recovery_key_is_new_in_both_parts() {
         receive: u.chain.recovery().receive,
         ..new.public()
     };
-    let key = u.chain.next_key(u.chain.devices(), &recovery, NOTHING).unwrap();
+    let key = u
+        .chain
+        .next_key(u.chain.devices(), &recovery, NOTHING)
+        .unwrap();
     let change = Change::ReplaceRecovery { recovery, key };
     let entries = forge(&u.chain, By::Recovery, change, &[&old, &new.pair()]);
     refused(&u.chain, &entries, Error::Invalid);

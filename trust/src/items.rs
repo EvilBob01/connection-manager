@@ -359,7 +359,10 @@ mod tests {
             assert!(encode(&item).len() <= item.size());
             assert_eq!(seal(&item).unwrap().open(&key, &ACCOUNT).unwrap(), item);
         }
-        assert_eq!(seal(&of_size(1024 * 1024 + 1)).err(), Some(Error::Malformed));
+        assert_eq!(
+            seal(&of_size(1024 * 1024 + 1)).err(),
+            Some(Error::Malformed)
+        );
     }
 
     #[test]
