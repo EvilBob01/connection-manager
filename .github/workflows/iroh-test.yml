@@ -1,0 +1,44 @@
+# The trial in trials/iroh-test, only on its own branch.
+name: iroh-test
+
+on:
+  push:
+    branches: [iroh-test]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: trials/iroh-test
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: trials/iroh-test
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - run: cargo build --release
+      - name: Try it behind simulated routers
+        if: runner.os == 'Linux'
+        run: sudo bash ci-test.sh target/release/iroh-test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iroh-test-${{ runner.os }}
+          path: |
+            trials/iroh-test/target/release/iroh-test
+            trials/iroh-test/target/release/iroh-test.exe
+      - run: cargo fmt
+      - run: git diff --exit-code .
