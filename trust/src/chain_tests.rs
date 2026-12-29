@@ -764,6 +764,7 @@ fn a_list_key_sealed_for_another_place_is_not_used() {
 fn changes_are_counted_until_the_recovery_key_is_used() {
     let mut u = user();
     assert_eq!(u.chain.state.changes, 2);
+    assert_eq!(u.chain.state.length, 2);
     push(&mut u.chain, |c| {
         c.remove(&u.desktop, &[u.phone.id()], NOTHING)
     });
