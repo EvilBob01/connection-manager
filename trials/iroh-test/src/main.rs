@@ -88,6 +88,47 @@ async fn online(endpoint: &Endpoint) -> Result<()> {
         .map_err(|_| "no relay answered. Is there an internet connection?".to_string())
 }
 
+/// `IROH_TEST_HUB` is the code of a hub that tells us our public address, so
+/// that it needs no extra UDP port for that. Asked again and again, because
+/// the address changes with the network.
+async fn ask_hub(endpoint: &Endpoint) -> Result<()> {
+    let Ok(code) = std::env::var("IROH_TEST_HUB") else {
+        return Ok(());
+    };
+    let hub = endpoint
+        .connect(parse(&code)?, ALPN)
+        .await
+        .map_err(|e| format!("hub: {e}"))?;
+    let endpoint = endpoint.clone();
+    let (told, first) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let mut told = Some(told);
+        let mut known: Option<SocketAddr> = None;
+        while let Ok(answer) = request(&hub, b'a', &[]).await {
+            let seen = String::from_utf8_lossy(&answer).parse().ok();
+            if seen.is_some() && seen != known {
+                if let Some(old) = known {
+                    endpoint.remove_external_addr(&old).await;
+                }
+                if let Some(new) = seen {
+                    endpoint.add_external_addr(new).await;
+                }
+                known = seen;
+            }
+            if known.is_some()
+                && let Some(told) = told.take()
+            {
+                let _ = told.send(());
+            }
+            // Quickly until the connection to the hub is direct.
+            let pause = if known.is_some() { 2000 } else { 100 };
+            tokio::time::sleep(Duration::from_millis(pause)).await;
+        }
+    });
+    let _ = tokio::time::timeout(STEP, first).await;
+    Ok(())
+}
+
 /// What iroh found out about the network, without addresses.
 async fn network(endpoint: &Endpoint) -> String {
     let mut watcher = endpoint.net_report();
@@ -118,6 +159,7 @@ async fn wait(bind: Option<SocketAddr>) -> Result<()> {
     let endpoint = b.bind().await.map_err(text)?;
     println!("Connecting to a relay ...");
     online(&endpoint).await?;
+    ask_hub(&endpoint).await?;
     let address = endpoint.addr();
     let relay = address.relay_urls().next().ok_or("no relay")?;
     let net = network(&endpoint).await;
@@ -132,7 +174,7 @@ async fn wait(bind: Option<SocketAddr>) -> Result<()> {
             };
             println!("The other device has connected.");
             while let Ok((send, recv)) = connection.accept_bi().await {
-                tokio::spawn(answer(send, recv, net.clone()));
+                tokio::spawn(answer(send, recv, net.clone(), seen_at(&connection)));
             }
             println!("The other device has disconnected.");
         });
@@ -140,13 +182,30 @@ async fn wait(bind: Option<SocketAddr>) -> Result<()> {
     Ok(())
 }
 
+/// The address the other device comes from, if the connection is direct.
+fn seen_at(connection: &Connection) -> String {
+    let paths = connection.paths();
+    let path = paths.iter().find(|p| p.is_selected());
+    match path.as_ref().map(|p| p.remote_addr()) {
+        Some(TransportAddr::Ip(a)) => a.to_string(),
+        _ => String::new(),
+    }
+}
+
 /// One request: the first byte says what it is.
-async fn answer(mut send: SendStream, mut recv: RecvStream, net: String) -> Result<()> {
+async fn answer(
+    mut send: SendStream,
+    mut recv: RecvStream,
+    net: String,
+    seen: String,
+) -> Result<()> {
     let mut kind = [0];
     recv.read_exact(&mut kind).await.map_err(text)?;
     match kind[0] {
         // What is your network like?
         b'n' => send.write_all(net.as_bytes()).await.map_err(text)?,
+        // Where do you see me?
+        b'a' => send.write_all(seen.as_bytes()).await.map_err(text)?,
         // Send me data.
         b'd' => send.write_all(&vec![7; TRANSFER]).await.map_err(text)?,
         // Take my data, and say when you have it all.
@@ -257,6 +316,7 @@ async fn test(code: &str) -> Result<()> {
 async fn steps(address: EndpointAddr, report: &mut Report) -> Result<()> {
     let endpoint = builder()?.bind().await.map_err(text)?;
     online(&endpoint).await?;
+    ask_hub(&endpoint).await?;
     report.line(format!("This network: {}", network(&endpoint).await));
 
     let start = Instant::now();

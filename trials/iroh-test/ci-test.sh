@@ -52,37 +52,41 @@ try() { # case, QAD port or empty, MASQUERADE options, hub or b
   if [ "$n" = blocked ]; then
     ip netns exec "ra$n" iptables -I FORWARD -p udp -j DROP
   fi
-  if [ "$n" = switch ]; then
+  if [[ $n = *switch ]]; then
     router "rc$n" 4 - "$masq"; wire "rc$n" lan 10.3.0.1/24 "$a" eth1 10.3.0.2/24
     ip -n "$a" route add default via 10.3.0.1 metric 20
   fi
 
   export IROH_TEST_RELAY=https://198.51.100.1:4433 IROH_TEST_CERT=$dir/cert IROH_TEST_STAY=5
-  [ "$n" = switch ] && export IROH_TEST_STAY=25
+  [[ $n = *switch ]] && export IROH_TEST_STAY=25
   [ -n "$qad" ] && export IROH_TEST_QAD=$qad
   # The hub's own waiting device needs the certificate, which the relay makes.
   touch cert
   ip netns exec "$hub" "$bin" hub 198.51.100.1:4433 "$dir/cert" $qad > hub.txt 2>&1 &
   until_line hub.txt Waiting || { cat hub.txt; return 1; }
   local waiting=hub.txt
+  # The hub tells the devices their address, instead of the extra port.
+  [[ $n = told* ]] && export IROH_TEST_HUB=$(grep -m1 @https hub.txt)
   if [ "$target" = b ]; then
     ip netns exec "$b" "$bin" wait > b.txt 2>&1 &
     until_line b.txt Waiting || { cat b.txt; return 1; }
     waiting=b.txt
   fi
-  if [ "$n" = switch ]; then
+  if [[ $n = *switch ]]; then
     (until_line a.txt "Staying connected, "; sleep 5; ip -n "$a" link set eth0 down) &
   fi
   ip netns exec "$a" timeout 200 "$bin" "$(grep -m1 @https "$waiting")" > a.txt 2>&1
 }
 
-cases="home oneport strict blocked tohub switch"
+cases="home oneport strict blocked tohub switch told toldswitch"
 try home 4434 "" b & p_home=$!
 try oneport "" "" b & p_oneport=$!
 try strict 4434 "--random-fully" b & p_strict=$!
 try blocked 4434 "" b & p_blocked=$!
 try tohub "" "" hub & p_tohub=$!
 try switch 4434 "" b & p_switch=$!
+try told "" "" b & p_told=$!
+try toldswitch "" "" b & p_toldswitch=$!
 
 bad=0
 for n in $cases; do
@@ -93,6 +97,9 @@ done
 expect() { grep -q "$2" "$out/$1/a.txt" || { echo "UNEXPECTED in $1: no \"$2\""; bad=1; }; }
 expect home "Direct after"
 expect tohub "Direct after"
+expect oneport "NOT DIRECT"
+expect told "Direct after"
+expect toldswitch "Direct after"
 expect strict "NOT DIRECT"
 expect blocked "NOT DIRECT"
 for n in $cases; do expect $n "Still connected"; done
