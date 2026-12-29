@@ -33,7 +33,7 @@ browser ──┘              │ saved sessions  │         ├── RDP, VN
 
 It is public software: anyone may install a hub on any network, for themselves or for a team.
 
-An app can use several hubs or none, and can be a hub for other apps: see *Routes*.
+An app can use several hubs or none, and in the second release can be a hub for other apps: see *Routes*.
 
 ## Rules (decided)
 
@@ -355,14 +355,12 @@ Proposed:
 Considered: no serial ports on the hub; and every port open to every user, which could give anyone with an account
 control of the equipment.
 
-## First version
+## Releases
 
-**Decided** (2026-12-28): everything at once. The first release of the hub has all its parts: accounts, sync and
-backup, bastion, SFTP relay, sessions that keep running and private ones, and serial ports. Nothing is released
-before that.
-
-**Open:** the decisions of 2026-12-29 made this much larger. Whether apps as hubs (step 7) belong in the first release
-is question 10.
+**Decided** (2026-12-28, changed 2026-12-29): the hub on a server comes first, complete: accounts, sync and
+backup, bastion, SFTP relay, sessions that keep running and private ones, and serial ports, with
+several hubs and direct paths. Nothing is released before that. Apps as hubs come in the second release, with sync
+between apps, connections from other people, and routes that leave through another app. Nextcloud follows.
 
 Proposed: build it in this order, each step merged and tested by itself but not offered to users. What is hard to
 change later comes first, and problems show up before the end.
@@ -370,15 +368,16 @@ change later comes first, and problems show up before the end.
 1. Library crate without egui. No visible change. Beside it, two trials, thrown away afterwards: iroh, and the
    built-in SSH client with old switches. Then a written description of the keys, the login and the removal of devices, reviewed before step 2.
 2. Encrypted connection with direct paths and fallback, accounts, invitations, trusted devices.
-3. Private sessions: SSH, SFTP and Telnet, then RDP and VNC. Several hubs, and routes with a separate exit.
+3. Private sessions: SSH, SFTP and Telnet, then RDP and VNC. Several hubs, and routes through more than one.
 4. Sync and backup.
 5. Sessions that keep running, from the desktop, then Android and the browser.
 6. Serial ports and their permissions.
-7. The hub inside the app, with sync between apps and connections from other people.
-8. Installation packages and guide, a security review, and a trial with a few real users. Then the release.
+7. Installation packages and guide, a security review, and a trial with a few real users. **First release.**
+8. The hub inside the app, with sync between apps and connections from other people. Another security review and trial.
+   **Second release.**
 
 Merging to `main` does not release anything by itself, but an ordinary app release made meanwhile would contain the
-unfinished parts. They must stay switched off, or on a branch, until step 8 is done.
+unfinished parts. They must stay switched off, or on a branch, until the release they belong to.
 
 Considered: bastion and sync first, or sessions that keep running first, each with the rest in a second version.
 
@@ -444,16 +443,16 @@ Take ideas, not code. Copying from Termix would bring in the conditions of its l
 
 1. *Answered:* **login** with trusted devices; see *Logging in*.
 2. *Answered:* **accounts** by invitation; see *Accounts*.
-3. *Answered:* the **first version** has everything; see *First version*.
+3. *Answered:* the **first version** has all parts of the hub on a server; see *Releases*.
 4. *Answered:* **encrypted sync**, which the hub cannot read; see *Encrypted sync*.
 5. *Answered:* **serial ports**, turned on and assigned by an administrator; see *Serial ports*.
 6. *Answered:* **several hubs, and none**. Apps can also be hubs for each other; see *Routes*.
 7. *Answered:* **who may connect to an app that is a hub**: other people too; see *Routes*.
 8. *Answered:* **organizations**: one per hub; see *Organizations*.
 9. *Answered:* **direct paths, brokers and Nextcloud**; see *Routes* and *How it could work*.
-10. **How much goes into the first release?** Suggestion: the hub on a server first, steps 1 to 6 and 8, including several
-    hubs and direct paths. Apps as hubs come in the second release, and use the same code. Nextcloud follows.
-11. **Logging in to one's own app:** does a device of the same user need a password and code there too? Suggestion: no.
+10. *Answered:* **how much goes into the first release**: the hub on a server, apps as hubs in the second; see
+    *Releases*.
+11. **Logging in to one's own app** (can wait until the second release): does a device of the same user need a password and code there too? Suggestion: no.
     Scanning a code that the other app shows on its screen is enough, as both devices are in the user's hands. Other
     people always need the full login.
 12. **The other proposals** above: is anything wrong?
