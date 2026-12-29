@@ -72,6 +72,10 @@ app ──► app ────────────────────�
 app ──► app ──► hub ─────────────► remote system     through both
 ```
 
+- Sessions keep running through an app as they do through a hub, on every one of these routes except the direct one.
+- The session list syncs between apps that connect to each other, without a hub on a server.
+- The browser version cannot accept connections, but it syncs the session list too.
+
 Proposed, for every route:
 
 - Each session has a route: direct, or a list of hubs in order. The user sets it, and no hub adds to it, so a
@@ -83,25 +87,30 @@ Proposed, for every route:
 - This needs little that is new: to the first hub, the second is one more destination of a private session.
 - Only the last hub on the route can keep a session running. The ones before it pass bytes on. If one of them goes
   away, the session goes on at the last hub, and the app attaches again when a route is back.
-- Where a session is *saved* is a separate choice from its route: on this device only, or synced with one hub. Lists
-  of different hubs never mix. A device that has no account on a hub of the route says so and offers to log in.
+- Where a session is *saved* is a separate choice from its route: on this device only, or in one synced list. A user
+  can have several lists, such as one for work and one for home, and they never mix. A device that has no account on a hub of the route says so and offers to log in.
 
 Proposed, for an app that is a hub:
 
 - It is the same hub code, from the shared library, started inside the app. It is off until the user turns it on, and
   the app shows that it is on and who is connected.
 - The user of that app is its administrator. Another app is added with an invitation, as on any hub.
-- It offers private sessions, sessions that keep running, and its serial ports, for example a laptop with a console
-  cable. It does not offer sync and backup: a device that is often off is a poor place for the only copy.
-- Closing the app, sleep or a shutdown ends the sessions it keeps. The app asks before it closes.
+- It offers what a hub offers: private sessions, sessions that keep running, sync, and its serial ports, for example a
+  laptop with a console cable.
+- **Closing the window does not end the sessions it keeps.** The hub part goes on in the background, with an icon that
+  shows it, until the user quits it. Quitting says how many sessions would end. A shutdown or restart of the computer
+  still ends them, and sleep interrupts them, often for good. For work that must go on, a hub on a server is better.
 - **It opens the network of that computer** to whoever may connect, including a VPN it is on and services on the
   computer itself. The app must say so when the user turns it on.
 
-| Version | Use hubs | Be a hub |
-|---|---|---|
-| Windows, Linux | Yes | Yes |
-| Android | Yes | Only while the app runs, with a permanent notification; mobile networks usually block incoming connections |
-| Browser | Yes | No: a web page cannot accept connections |
+| Version | Use hubs | Sync the list | Be a hub |
+|---|---|---|---|
+| Windows, Linux | Yes | Yes | Yes |
+| Android | Yes | Yes | With a permanent notification, until Android or the user stops it; mobile networks usually block incoming connections |
+| Browser | Yes | Yes, over a connection it opens itself | No: a web page cannot accept connections |
+
+A browser accepts only a certificate it already trusts, which an app on a desktop or phone rarely has. In practice
+it will sync with a hub on a server; syncing it straight with an app needs a certificate set up on that computer.
 
 **Limit:** the first app must be able to reach the second one, over the same network or a VPN. A home router or a
 firewall usually blocks it otherwise. The way round is for the second app to connect out to a hub that both use, which
@@ -143,6 +152,24 @@ Proposed:
 
 Considered: accounts made by the administrator, who would then know the first password; and open sign-up, which
 would let strangers into the network of a hub on the internet.
+
+## Organizations
+
+**Decided** (2026-12-29): one organization per hub. Organizations are kept apart by having separate hubs, not by
+divisions inside one. Connecting hubs with each other (federation), for users who move from one organization to
+another, may come later and is not in the first version.
+
+Proposed:
+
+- One machine can run several hubs, each with its own port, data, certificate and system user. A provider can serve
+  several organizations that way. Each hub still reaches the network of that machine (rule 4), so organizations that
+  must not reach each other's equipment need separate machines or networks.
+- To keep federation possible: every hub, user and saved entry has a random identifier that is unique everywhere, and
+  the protocol has a version number. Nothing else is built for it now.
+- Until then, a user who moves has an account on both hubs for a while, and copies chosen entries in the app.
+
+Considered: several organizations inside one hub. One mistake in the separation would then expose one organization
+to another.
 
 ## Not goals (proposed)
 
@@ -212,6 +239,11 @@ Deleted entries leave a marker, or an old device would bring them back. `Session
 survives renaming. The file format needs a version number, and older versions of the app must not lose data they do
 not know. The app keeps working from its own copy when the hub cannot be reached.
 
+The same list can travel several ways: between two apps, and between each of them and a hub. The result must not
+depend on the way or the order, so entries are matched by `id` and compared by their change, never by who sent them.
+Clocks of devices differ, so a time alone is not enough: each entry also counts its changes. A device that was away
+longer than deletion markers are kept must not bring deleted entries back.
+
 **In the code.** `config.rs`, `telnet.rs` and parts of `launch.rs` and `terminal.rs` have to move to a library crate
 that does not need egui, so the hub can use them on a machine without a display. In the app, a session on the hub is
 one more version of the `Backend` trait in `src/terminal.rs`.
@@ -275,7 +307,7 @@ change later comes first, and problems show up before the end.
 4. Sync and backup.
 5. Sessions that keep running, from the desktop, then Android and the browser.
 6. Serial ports and their permissions.
-7. The hub inside the app.
+7. The hub inside the app, with sync between apps.
 8. Installation packages and guide, a security review, and a trial with a few real users. Then the release.
 
 Merging to `main` does not release anything by itself, but an ordinary app release made meanwhile would contain the
@@ -349,8 +381,6 @@ Take ideas, not code. Copying from Termix would bring in the conditions of its l
 6. *Answered:* **several hubs, and none**. Apps can also be hubs for each other; see *Routes*.
 7. **Who may connect to an app that is a hub:** only devices of the same user, or other people too? Suggestion: only
    the user's own devices in the first version. A hub on a server is the better place for a team, as it is always on
-   and has an administrator.
-8. **Separate organizations:** should one hub be able to serve several that cannot see each other's users, devices,
-   serial ports or logs? Suggestion: yes, built into the stored data from the start, because it is hard to add later.
-   A hub with one organization would show nothing of it. They would still share the hub's network (rule 4).
+   and has an administrator. Lists sync only between devices of the same user either way.
+8. *Answered:* **organizations**: one per hub; see *Organizations*.
 9. **The other proposals** above: is anything wrong?
