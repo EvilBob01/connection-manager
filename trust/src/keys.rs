@@ -281,8 +281,8 @@ pub(crate) fn seal(receive: &[u8; 32], place: &Hash, key: &ListKey) -> Result<Se
 }
 
 pub(crate) fn open(pair: &Pair, place: &Hash, sealed: &Sealed) -> Result<ListKey> {
-    let key = <Kem as hpke::Kem>::EncappedKey::from_bytes(&sealed.key)
-        .map_err(|_| Error::Encryption)?;
+    let key =
+        <Kem as hpke::Kem>::EncappedKey::from_bytes(&sealed.key).map_err(|_| Error::Encryption)?;
     let text = hpke::single_shot_open::<AesGcm256, HkdfSha256, Kem>(
         &OpModeR::Base,
         &pair.receive,
@@ -317,7 +317,7 @@ mod tests {
     fn typos_in_the_recovery_key_are_found() {
         let text = RecoveryKey::new().to_text();
         for i in (0..text.len()).filter(|i| text.as_bytes()[*i] != b'-') {
-            let mut wrong = text.clone().into_bytes();
+            let mut wrong = text.as_bytes().to_vec();
             wrong[i] = if wrong[i] == b'7' { b'8' } else { b'7' };
             let wrong = String::from_utf8(wrong).unwrap();
             assert_eq!(RecoveryKey::from_text(&wrong).err(), Some(Error::Typo));
@@ -331,10 +331,7 @@ mod tests {
     fn device_keys_can_be_stored() {
         let keys = DeviceKeys::new();
         let again = DeviceKeys::from_secret(&keys.to_secret()).unwrap();
-        assert_eq!(
-            keys.device("a", Kind::App),
-            again.device("a", Kind::App)
-        );
+        assert_eq!(keys.device("a", Kind::App), again.device("a", Kind::App));
     }
 
     #[test]

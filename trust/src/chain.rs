@@ -166,7 +166,13 @@ impl State {
 
         // Who has to sign, going by the state before the entry.
         let signers = match (before, body.by, &body.change) {
-            (None, By::Device(id), Change::Start { device, recovery, .. }) if id == device.id => {
+            (
+                None,
+                By::Device(id),
+                Change::Start {
+                    device, recovery, ..
+                },
+            ) if id == device.id => {
                 vec![id, recovery.id]
             }
             (None, ..) | (_, _, Change::Start { .. }) => return Err(Error::WrongPlace),
@@ -304,7 +310,11 @@ impl State {
             place: place(&body.account, body.number, &body.previous, &key.id, id),
             sealed: sealed.clone(),
         };
-        let mut sealed: Vec<_> = key.devices.iter().map(|(id, s)| sealed_for(id, s)).collect();
+        let mut sealed: Vec<_> = key
+            .devices
+            .iter()
+            .map(|(id, s)| sealed_for(id, s))
+            .collect();
         sealed.push(sealed_for(&self.recovery.id, &key.recovery));
         self.keys.push(KeyInfo {
             id: key.id,
@@ -497,7 +507,12 @@ impl Chain {
 
     /// `Overview::hash` of the list when the current list key was made.
     pub fn overview(&self) -> &Hash {
-        &self.state.keys.last().expect("the first entry has one").overview
+        &self
+            .state
+            .keys
+            .last()
+            .expect("the first entry has one")
+            .overview
     }
 
     /// The list keys this device was given, the current one last. Fails if

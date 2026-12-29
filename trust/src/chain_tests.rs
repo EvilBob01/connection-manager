@@ -77,7 +77,9 @@ fn everybody_in_the_list_gets_the_key_and_nobody_else() {
     let recovered = u.chain.keys_with_recovery(&u.recovery).unwrap();
     assert_eq!(recovered.last().unwrap().id(), first);
 
-    push(&mut u.chain, |c| c.remove(&u.desktop, &[u.phone.id()], NOTHING));
+    push(&mut u.chain, |c| {
+        c.remove(&u.desktop, &[u.phone.id()], NOTHING)
+    });
     assert_eq!(u.chain.devices().len(), 1);
     assert_eq!(u.chain.keys(&u.phone).err(), Some(Error::NotAllowed));
     // Not even when it looks for the key without asking first.
@@ -108,7 +110,10 @@ fn only_a_trusted_app_changes_the_list() {
         device: app(&stranger, "Mine"),
         sealed: sealed(),
     };
-    let stay = [app(&u.desktop, "Desktop"), page.device("Page", Kind::Browser)];
+    let stay = [
+        app(&u.desktop, "Desktop"),
+        page.device("Page", Kind::Browser),
+    ];
     let remove = || Change::Remove {
         devices: vec![u.phone.id()],
         key: key_for(&u.chain, &stay),
@@ -138,15 +143,15 @@ fn only_a_trusted_app_changes_the_list() {
 fn a_removed_device_is_out() {
     let mut u = user();
     let before = u.chain.clone();
-    push(&mut u.chain, |c| c.remove(&u.desktop, &[u.phone.id()], NOTHING));
+    push(&mut u.chain, |c| {
+        c.remove(&u.desktop, &[u.phone.id()], NOTHING)
+    });
     assert_eq!(
         u.chain.add(&u.phone, app(&DeviceKeys::new(), "New")).err(),
         Some(Error::NotAllowed)
     );
     // It goes on from where it was still trusted.
-    let entry = before
-        .remove(&u.phone, &[u.desktop.id()], NOTHING)
-        .unwrap();
+    let entry = before.remove(&u.phone, &[u.desktop.id()], NOTHING).unwrap();
     let mut mine = u.chain.clone();
     assert_eq!(mine.update(&with(&before, entry)), Err(Error::Branch));
 }
@@ -197,7 +202,12 @@ fn a_key_that_is_not_the_one_in_the_chain_is_noticed() {
         devices: vec![u.phone.id()],
         key,
     };
-    let bad = forge(&u.chain, By::Device(u.desktop.id()), change, &[&u.desktop.0]);
+    let bad = forge(
+        &u.chain,
+        By::Device(u.desktop.id()),
+        change,
+        &[&u.desktop.0],
+    );
     let chain = Chain::check(u.chain.account(), &bad).unwrap();
     assert_eq!(chain.keys(&u.desktop).err(), Some(Error::Encryption));
 }
@@ -270,7 +280,9 @@ fn entries_cannot_be_dropped_reordered_or_changed() {
     let mut u = user();
     let tablet = DeviceKeys::new();
     push(&mut u.chain, |c| c.add(&u.desktop, app(&tablet, "Tablet")));
-    push(&mut u.chain, |c| c.remove(&u.desktop, &[u.phone.id()], NOTHING));
+    push(&mut u.chain, |c| {
+        c.remove(&u.desktop, &[u.phone.id()], NOTHING)
+    });
     let good = u.chain.entries().to_vec();
     let account = *u.chain.account();
     assert!(Chain::check(&account, &good).is_ok());
@@ -305,7 +317,9 @@ fn entries_cannot_be_dropped_reordered_or_changed() {
 fn a_hub_that_is_behind_catches_up() {
     let mut u = user();
     let backup = u.chain.clone();
-    push(&mut u.chain, |c| c.remove(&u.desktop, &[u.phone.id()], NOTHING));
+    push(&mut u.chain, |c| {
+        c.remove(&u.desktop, &[u.phone.id()], NOTHING)
+    });
     // The device keeps what it knows, and the hub takes the rest from it.
     let mut mine = u.chain.clone();
     assert_eq!(mine.update(backup.entries()), Ok(Update::Behind));
@@ -324,7 +338,10 @@ fn of_two_changes_at_once_the_second_tries_again() {
     let second = u.chain.add(&u.phone, app(&b, "B")).unwrap();
     let mut hub = u.chain.clone();
     hub.update(&with(&u.chain, first)).unwrap();
-    assert_eq!(hub.update(&with(&u.chain, second.clone())), Err(Error::Branch));
+    assert_eq!(
+        hub.update(&with(&u.chain, second.clone())),
+        Err(Error::Branch)
+    );
     let mut appended = hub.entries().to_vec();
     appended.push(second);
     assert_eq!(hub.update(&appended), Err(Error::WrongPlace));
@@ -368,7 +385,9 @@ fn the_recovery_key_takes_the_list_back() {
     let u = user();
     // A thief with the unlocked phone removes the desktop and adds a device.
     let mut stolen = u.chain.clone();
-    push(&mut stolen, |c| c.remove(&u.phone, &[u.desktop.id()], NOTHING));
+    push(&mut stolen, |c| {
+        c.remove(&u.phone, &[u.desktop.id()], NOTHING)
+    });
     let theirs = DeviceKeys::new();
     push(&mut stolen, |c| c.add(&u.phone, app(&theirs, "Theirs")));
 
@@ -410,7 +429,9 @@ fn a_branch_needs_the_current_recovery_key_and_a_higher_number() {
         devices: stay.to_vec(),
         key: key.take().unwrap(),
     };
-    push(&mut u.chain, |c| c.add(&u.desktop, app(&DeviceKeys::new(), "A")));
+    push(&mut u.chain, |c| {
+        c.add(&u.desktop, app(&DeviceKeys::new(), "A"))
+    });
     let forged = forge(&before, By::Recovery, change(), &[&u.phone.0]);
     assert_eq!(u.chain.clone().update(&forged), Err(Error::Branch));
 
@@ -434,7 +455,9 @@ fn a_branch_needs_the_current_recovery_key_and_a_higher_number() {
 fn a_repair_with_something_wrong_after_it_changes_nothing() {
     let mut u = user();
     let before = u.chain.clone();
-    push(&mut u.chain, |c| c.add(&u.desktop, app(&DeviceKeys::new(), "A")));
+    push(&mut u.chain, |c| {
+        c.add(&u.desktop, app(&DeviceKeys::new(), "A"))
+    });
     let stay = [app(&u.desktop, "Desktop")];
     let mut branch = with(&before, before.repair(&u.recovery, &stay, NOTHING).unwrap());
     branch.push(vec![1, 2, 3]);

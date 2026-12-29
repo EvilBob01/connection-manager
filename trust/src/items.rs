@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use aes_gcm::aead::{Aead as _, KeyInit as _, Payload};
-use aes_gcm::{Aes256Gcm, Key, Nonce};
+use aes_gcm::{Aes256Gcm, Nonce};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -109,8 +109,8 @@ impl SealedItem {
 }
 
 fn cipher(key: &ListKey) -> Aes256Gcm {
-    let secret = Zeroizing::new(Key::<Aes256Gcm>::from(*key.0));
-    Aes256Gcm::new(&secret)
+    let secret: &[u8; 32] = &key.0;
+    Aes256Gcm::new(secret.into())
 }
 
 /// Which of two versions of the same entry wins, as `(count, item)`. All
@@ -242,7 +242,11 @@ mod tests {
         let (desktop, phone) = (DeviceKeys::new(), DeviceKeys::new());
         let (mut chain, _) = Chain::start(&desktop, "Desktop").unwrap();
         let mut entries = chain.entries().to_vec();
-        entries.push(chain.add(&desktop, phone.device("Phone", Kind::App)).unwrap());
+        entries.push(
+            chain
+                .add(&desktop, phone.device("Phone", Kind::App))
+                .unwrap(),
+        );
         chain.update(&entries).unwrap();
         let account = *chain.account();
         let old = chain.keys(&phone).unwrap().pop().unwrap();
@@ -266,7 +270,10 @@ mod tests {
         assert_eq!(check(&chain, &overview, &earlier), refused);
         assert_eq!(check(&chain, &overview, &seal("a", 3, "later")), refused);
         assert_eq!(check(&chain, &overview, &seal("c", 1, "added")), refused);
-        assert_eq!(check(&chain, &overview, &seal("a", 2, "same count")), refused);
+        assert_eq!(
+            check(&chain, &overview, &seal("a", 2, "same count")),
+            refused
+        );
         // An overview the hub made up does not fit the chain.
         let later = seal("a", 3, "later");
         let made_up = Overview::of([&later]).unwrap();
