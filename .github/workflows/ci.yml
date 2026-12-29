@@ -75,6 +75,7 @@ jobs:
         with:
           tool: wasm-bindgen@${{ steps.bindgen.outputs.version }}
       - run: cargo clippy --target wasm32-unknown-unknown -- -D warnings
+      - run: cargo clippy -p connection-manager-trust --target wasm32-unknown-unknown -- -D warnings
       - run: ./web/build.sh
       - uses: actions/upload-artifact@v4
         with:
@@ -93,6 +94,7 @@ jobs:
       # The phone layout and its SSH client, in the form that runs on a desktop.
       - run: cargo clippy -p connection-manager -p connection-manager-core --all-targets --features mobile -- -D warnings
       - run: cargo test -p connection-manager -p connection-manager-core --features mobile
+      - run: cargo clippy -p connection-manager-trust --target aarch64-linux-android -- -D warnings
       # Signed with a throwaway key: for trying out, not for updates.
       - run: ./android/build.sh connection-manager-test.apk
         env:
