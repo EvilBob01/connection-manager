@@ -1,8 +1,8 @@
 # Design: the hub
 
 Status: **waiting for the owner's approval, nothing built.** Written 2026-12-26 at version 0.7.0, main decisions added
-2026-12-28 and 2026-12-29. It replaces the design of
-2026-12-24, which described a different hub: one person's own machine, reached over SSH.
+2026-12-28 and 2026-12-29. It replaces the design of 2026-12-24, which described a different hub: one person's own
+machine, reached over SSH.
 
 Do not start building before the owner has approved this document. Each part says where it comes from:
 
@@ -55,6 +55,8 @@ An app can use several hubs or none, and can be a hub for other apps: see *Route
 read whatever has no encryption of its own: Telnet always, and VNC often. The app should say so when a Telnet
 session is marked private.
 
+Another person's app offers only *Private*: see *Routes*.
+
 **RDP, VNC and SFTP** (proposed) always pass through, whatever the setting, so they end with the device. The same goes
 for SSH sessions with tunnels or X11 forwarding, because those lead to programs on the device.
 
@@ -72,39 +74,58 @@ app ──► app ────────────────────�
 app ──► app ──► hub ─────────────► remote system     through both
 ```
 
-- Sessions keep running through an app as they do through a hub, on every one of these routes except the direct one.
+- Sessions can keep running on a hub, and on another app of the same user.
 - The session list syncs between apps that connect to each other, without a hub on a server.
 - The browser version cannot accept connections, but it syncs the session list too.
 - Other people may connect to an app that is a hub, not only devices of its own user.
+- **Another person's app never keeps a session and never reads SSH.** It is only a broker or an exit.
+- **Brokers and direct paths:** apps and hubs connect in whatever way works, and change to a direct path when there is
+  one. The hub helps with NAT, as STUN does. The connection is QUIC over UDP, with TCP as the fallback.
 
-Proposed, for every route:
+### Three jobs on a route
 
-- Each session has a route: direct, or a list of hubs in order. The user sets it, and no hub adds to it, so a
-  connection cannot go round in circles.
-- **The app logs in to every hub on the route itself**, with its own account and key there. The encrypted connection
-  to the second hub runs inside the one through the first. The first hub therefore sees the second one's address, but
-  not the login or the sessions, and the second one knows who is really connecting. No hub lends its access to
-  another user.
-- This needs little that is new: to the first hub, the second is one more destination of a private session.
-- Only the last hub on the route can keep a session running. The ones before it pass bytes on. If one of them goes
-  away, the session goes on at the last hub, and the app attaches again when a route is back.
-- Where a session is *saved* is a separate choice from its route: on this device only, or in one synced list. A user
-  can have several lists, such as one for work and one for home, and they never mix. A device that has no account on a hub of the
-  route says so and offers to log in.
+| Job | What it does | What it can read |
+|---|---|---|
+| **Broker** | Helps two of our programs find each other, and passes their data on if no direct path exists | Nothing but the addresses of both sides |
+| **Keeper** | Holds the terminal of a session that keeps running | Everything in that session |
+| **Exit** | Opens the connection to the remote system | The address of the remote system, and whatever is not encrypted, such as Telnet |
 
-Proposed, for an app that is a hub:
+One hub often does all three. When they differ, a session can keep running and still leave through another person's
+app without being readable there:
+
+```
+phone ──► own hub or app ──► other person's app ──► remote system
+          keeper             exit
+```
+
+Proposed:
+
+- **The user chooses the exit and the keeper, the app finds the way.** No hub adds an exit, so a connection cannot go
+  round in circles. The app shows which way a session goes and whether it is direct.
+- **The user is logged in at every hub on the route**, with their own account there. No hub lends its access to
+  another user. When the keeper has to log in at an exit, the user's app gives it a signed permission for that exit
+  and that session only.
+- **The last step cannot be handed over.** The remote system's connection belongs to the exit that opened it. If the
+  exit goes away, the session ends.
+- If a broker goes away, the app finds another way and attaches again.
+- Only somebody with an account on a hub can use it as a broker, and the administrator can limit how much passes.
+- Going direct shows each side the other's internet address. This is not a tool for staying anonymous.
+
+### An app that is a hub (proposed)
 
 - It is the same hub code, from the shared library, started inside the app. It is off until the user turns it on, and
   the app shows that it is on and who is connected.
 - The user of that app is its administrator. Nobody can connect without an invitation, as on any hub, and it says
   whether it is for another device of the same user or for another person.
-- Another person gets an account of their own, with the same login as on any hub. They see neither the sessions nor the
-  list of the app's user, or of anyone else. Lists sync only between devices of one person.
-- The app's user can see the sessions that others keep running there, including passwords typed in them, as on any hub
-  (see *Security*). The invitation tells the other person so before they accept.
-- The app's user sees who is connected and to what, and can end a session or remove a person at once.
-- It offers what a hub offers: private sessions, sessions that keep running, sync, and its serial ports, for example a
-  laptop with a console cable.
+- **For devices of the same user** it offers what a hub offers: private sessions, sessions that keep running, sync, and
+  its serial ports, for example a laptop with a console cable.
+- **For another person** it offers private sessions and any serial port assigned to them. They get an account of their
+  own, and see neither the sessions nor the list of anyone else. Their own list is not stored there.
+- A serial port is the exception to *never reads*: its computer always sees the contents. Telnet through another
+  person's app can be read there too. The app says so in both cases before it connects.
+- The app's user sees who is connected, by name, and can remove a person at once: the traffic comes from their
+  address, so they answer for it. The app does not show or log where others connect. A determined owner can still find
+  that out, because their computer makes the connection.
 - **Closing the window does not end the sessions it keeps.** The hub part goes on in the background, with an icon that
   shows it, until the user quits it. Quitting says how many sessions would end. A shutdown or restart of the computer
   still ends them, and sleep interrupts them, often for good. For work that must go on, a hub on a server is better.
@@ -114,16 +135,21 @@ Proposed, for an app that is a hub:
 | Version | Use hubs | Sync the list | Be a hub |
 |---|---|---|---|
 | Windows, Linux | Yes | Yes | Yes |
-| Android | Yes | Yes | With a permanent notification, until Android or the user stops it; mobile networks usually block incoming connections |
-| Browser | Yes | Yes, over a connection it opens itself | No: a web page cannot accept connections |
+| Android | Yes | Yes | With a permanent notification, until Android or the user stops it |
+| Browser | Yes | Yes, through a broker | No: a web page cannot accept connections |
 
-A browser accepts only a certificate it already trusts, which an app on a desktop or phone rarely has. In practice
-it will sync with a hub on a server; syncing it straight with an app needs a certificate set up on that computer.
+### Finding a direct path (proposed)
 
-**Limit:** the first app must be able to reach the second one, over the same network or a VPN. A home router or a
-firewall usually blocks it otherwise. The way round is for the second app to connect out to a hub that both use, which
-then passes the first one on: app → hub → app → remote system. That is not part of the decision and is left out of
-the first version unless the owner wants it.
+- The hub tells each side which public address and port it sees, and passes these to both. They then send to each other
+  at the same moment, so that both routers let the other in (hole punching). The hub must be outside both networks to
+  see the right addresses.
+- For use from outside, at least one hub must be reachable from the internet, usually through one open port. Without
+  any, everything still works within one network or over a VPN.
+- It does not always work: some mobile carriers and company firewalls prevent it. The session then stays on the
+  broker, still encrypted between its two ends. Without a direct path or a hub that both can reach, two apps cannot
+  connect.
+- Both ends prove who they are with their keys, on every path, so a broker cannot put itself in between.
+- A browser cannot use UDP freely, so it always goes through a broker, and that one needs a recognised certificate.
 
 ## Logging in
 
@@ -134,6 +160,9 @@ Proposed:
 
 - The device makes its key itself, and the private part never leaves it. The hub stores only the public part.
 - Users see a list of their devices and can remove one, which ends its access at once.
+- **Removing a device once removes it everywhere.** A user may have accounts on several hubs and apps, and a lost phone
+  must not keep access to one that was forgotten. The app tells each of them, and those it cannot reach as soon as it
+  can. It shows which ones do not know yet.
 - The app's master password can be required before the key is used, for a device that is lost while unlocked.
 - Browsers ask for password and code each time, unless the user chooses to trust that browser.
 - Each user gets one-time recovery codes at the start, and an administrator can reset a login.
@@ -172,8 +201,8 @@ Proposed:
 - One machine can run several hubs, each with its own port, data, certificate and system user. A provider can serve
   several organizations that way. Each hub still reaches the network of that machine (rule 4), so organizations that
   must not reach each other's equipment need separate machines or networks.
-- To keep federation possible: every hub, user and saved entry has a random identifier that is unique everywhere, and
-  the protocol has a version number. Nothing else is built for it now.
+- To keep federation possible: a hub is identified by its key and a user by a random identifier, both unique
+  everywhere, a saved entry by its user and `id`, and the protocol has a version number. Nothing else is built for it now.
 - Until then, a user who moves has an account on both hubs for a while, and copies chosen entries in the app.
 
 Considered: several organizations inside one hub. One mistake in the separation would then expose one organization
@@ -181,7 +210,8 @@ to another.
 
 ## Not goals (proposed)
 
-- Moving a running session from one hub to another (a route through several hubs is something else), or surviving a restart of the hub's machine.
+- Moving a running session from one hub to another (a route through several hubs is something else), or surviving a
+  restart of the hub's machine.
 - Shells on the hub's own machine: an account on the hub is not an account on that machine.
 - Sharing sessions between users.
 
@@ -197,14 +227,16 @@ installation guide must say so, so that whoever installs a hub can decide where 
 
 Proposed:
 
-- **One encrypted port** (TLS) for everything. The app checks the hub's identity and warns if it changes. The desktop
-  and Android apps learn that identity from the invitation, so the hub can make its own certificate. A browser
-  accepts only a certificate it already trusts, so the browser version needs one from a recognised authority.
+- **One encrypted port** for everything, with the same number for UDP and TCP. The app checks the hub's identity and
+  warns if it changes. The desktop and Android apps learn that identity from the invitation, so the hub can make its
+  own certificate. A browser accepts only a certificate it already trusts, so the browser version needs one from a
+  recognised authority.
 - **The login of a session that keeps running** has to be given to the hub, which makes the connection. It is kept
   in memory only, never stored or logged.
 - **SSH keys stay on the device** where possible: the hub passes the server's challenge to the app, which signs it,
   as an SSH agent does.
-- **A log** of who connected to what and when, for the administrator. Never what was typed or shown.
+- **A log** of who connected to what and when, for the administrator of a hub on a server. Never what was typed or
+  shown. An app that is a hub logs who was connected, but not where to.
 - **Failed logins are slowed down**, as hubs will be reachable from the internet.
 - **Attached devices are shown** in the terminal, so nobody watches unnoticed.
 - **The browser version** is a weaker case: its code comes from a web server, and whoever controls that can change
@@ -216,8 +248,20 @@ Proposed:
 opens connections to other systems. Private sessions are close to what it does. It has no accounts, no storage and
 only one shared token, and it allows only listed destinations.
 
-**Connection.** WebSocket over TLS, because browsers can use nothing simpler, and the relay has it. One connection
-per device carries the login, the sync and any number of sessions.
+**Connection.** One connection from a device to a hub carries the login, the sync and any number of sessions. The candidate is the
+Rust library [iroh](https://github.com/n0-computer/iroh) (MIT or Apache-2.0). According to its documentation, read on
+2026-12-29 and not tried yet:
+
+- it connects by public key over QUIC, punches holes, and moves from a relay to a direct path when it finds one;
+- its relay can be run by ourselves, cannot read the traffic, and is reached by WebSocket on TCP port 443, so it also
+  works where UDP is blocked;
+- it runs on Android, and in browsers through a relay only.
+
+The hub would contain that relay and so be the broker. By default iroh uses public servers of its makers for relays
+and for finding addresses. **These must be turned off:** nothing may go to anyone else's server. Try it before
+anything is built on it, with a phone on a mobile network and a computer behind a home router. If it does not fit, the
+way back is WebSocket over TLS, as in `relay/`, which has no direct paths through NAT. The trial must also show whether
+its relay works with a certificate the hub made itself, and on the one port the hub uses.
 
 **Private sessions.** The hub opens a TCP connection and copies bytes. The desktop app runs the system's `ssh`,
 `sftp`, `mstsc` and so on, which need a way to the hub: a small helper as `ProxyCommand` for the SSH family, and a
@@ -252,15 +296,23 @@ depend on the way or the order, so entries are matched by `id` and compared by t
 Clocks of devices differ, so a time alone is not enough: each entry also counts its changes. A device that was away
 longer than deletion markers are kept must not bring deleted entries back.
 
+**Nextcloud** (decided 2026-12-29, after the first version): an optional place to sync the list, for people without a
+hub, and never required. The files are encrypted like everything that is synced, so the server cannot read them. WebDAV is
+used, so that other servers may work too. It cannot keep sessions running or be a broker, and browsers usually block
+it. So that it fits later, the list is stored as separate encrypted entries and not as one file, which two devices
+could overwrite for each other.
+
 **In the code.** `config.rs`, `telnet.rs` and parts of `launch.rs` and `terminal.rs` have to move to a library crate
 that does not need egui, so the hub can use them on a machine without a display. In the app, a session on the hub is
 one more version of the `Backend` trait in `src/terminal.rs`.
 
-**In the app.** Settings: the hub's address and the login. Session editor: *Keep running* or *Private*. Session
-list: a **Running** group with what is open on the hub. Closing a tab detaches; ending the session is a separate
+**In the app.** Settings: the hubs with their logins, and whether this app is a hub. Session editor: the exit, *Keep
+running* (and where) or *Private*, and the list the session is saved in. Session list: a **Running** group with what is open on the hub. Closing a tab detaches; ending the session is a separate
 action, and says so.
 
-**Installing.** A native package or a single program, for Linux and Windows. No containers.
+**Installing.** A native package or a single program, for Linux and Windows. No containers. Everything the hub stores is
+in one folder, so that the administrator can back it up. That includes the hub's own key: whoever has it can pretend
+to be the hub.
 
 ## Encrypted sync
 
@@ -273,12 +325,14 @@ Proposed:
 - The rest of the session list is encrypted too, with names and addresses. The hub learns an address only when the
   user connects to it.
 - The encryption key is random and not made from the login password, which the hub could see at login.
-- A new device gets the key when the user approves it on a device they already have, or enters the recovery key.
+- A new device gets the key when the user approves it on a device they already have, or enters the recovery key. Both
+  devices show a short code to compare, so that a hub cannot slip in a device of its own.
 - The recovery key is shown once at the start, and the app asks the user to confirm that it is saved.
 - An administrator's reset gives access to the account again, but not to the saved passwords. A device that is
   still trusted can restore those.
 - Removing a device also changes the encryption key, so it cannot read later changes; the other devices and the
-  recovery key go on working. What the removed device already had, it may still have: after a theft, the passwords on it should be changed.
+  recovery key go on working. What the removed device already had, it may still have: after a theft, the passwords on
+  it should be changed.
 
 Considered: letting the hub read them, so that one break-in would expose everybody's logins; and not syncing them,
 which means entering each one again on every device.
@@ -294,7 +348,8 @@ Proposed:
 - All ports are off until an administrator turns them on. A user sees only the ports they may use.
 - The administrator gives a port a name, such as the equipment it leads to, and its usual speed.
 - One user at a time. Another one is told who has it; an administrator can end that session.
-- Serial sessions always keep running on the hub, so *Private* is not offered: the hub sees the contents anyway.
+- Serial sessions always keep running on the hub, so *Private* is not offered: the hub sees the contents anyway. The
+  exception is another person's app, which keeps nothing: there they end when the device disconnects.
 - Losing the permission ends the session at once.
 
 Considered: no serial ports on the hub; and every port open to every user, which could give anyone with an account
@@ -306,16 +361,20 @@ control of the equipment.
 backup, bastion, SFTP relay, sessions that keep running and private ones, and serial ports. Nothing is released
 before that.
 
+**Open:** the decisions of 2026-12-29 made this much larger. Whether apps as hubs (step 7) belong in the first release
+is question 10.
+
 Proposed: build it in this order, each step merged and tested by itself but not offered to users. What is hard to
 change later comes first, and problems show up before the end.
 
-1. Library crate without egui. No visible change.
-2. Encrypted connection, accounts, invitations, trusted devices.
-3. Private sessions: SSH, SFTP and Telnet, then RDP and VNC. Several hubs, and routes through more than one.
+1. Library crate without egui. No visible change. Beside it, two trials, thrown away afterwards: iroh, and the
+   built-in SSH client with old switches. Then a written description of the keys, the login and the removal of devices, reviewed before step 2.
+2. Encrypted connection with direct paths and fallback, accounts, invitations, trusted devices.
+3. Private sessions: SSH, SFTP and Telnet, then RDP and VNC. Several hubs, and routes with a separate exit.
 4. Sync and backup.
 5. Sessions that keep running, from the desktop, then Android and the browser.
 6. Serial ports and their permissions.
-7. The hub inside the app, with sync between apps.
+7. The hub inside the app, with sync between apps and connections from other people.
 8. Installation packages and guide, a security review, and a trial with a few real users. Then the release.
 
 Merging to `main` does not release anything by itself, but an ordinary app release made meanwhile would contain the
@@ -377,6 +436,8 @@ Take ideas, not code. Copying from Termix would bring in the conditions of its l
 | Upgrading the hub ends its sessions | Never upgrade by itself while sessions are open; say how many there are |
 | An app left on as a hub is a forgotten way into a network | Off by default, shown while on, and every device that may connect is listed and can be removed |
 | Each hub on a route adds delay and one more thing that can fail | Show which hub on the route failed; measure two hubs early |
+| Direct paths depend on one library made by others | Try it first; keep it behind one small module, so that it can be replaced |
+| Somebody misuses another person's app as an exit | By invitation only; the owner sees who is connected and can remove them |
 | App and hub of different versions | A protocol version at the start; the hub supports the previous one |
 
 ## Open questions for the owner
@@ -389,4 +450,10 @@ Take ideas, not code. Copying from Termix would bring in the conditions of its l
 6. *Answered:* **several hubs, and none**. Apps can also be hubs for each other; see *Routes*.
 7. *Answered:* **who may connect to an app that is a hub**: other people too; see *Routes*.
 8. *Answered:* **organizations**: one per hub; see *Organizations*.
-9. **The other proposals** above: is anything wrong?
+9. *Answered:* **direct paths, brokers and Nextcloud**; see *Routes* and *How it could work*.
+10. **How much goes into the first release?** Suggestion: the hub on a server first, steps 1 to 6 and 8, including several
+    hubs and direct paths. Apps as hubs come in the second release, and use the same code. Nextcloud follows.
+11. **Logging in to one's own app:** does a device of the same user need a password and code there too? Suggestion: no.
+    Scanning a code that the other app shows on its screen is enough, as both devices are in the user's hands. Other
+    people always need the full login.
+12. **The other proposals** above: is anything wrong?
