@@ -237,7 +237,7 @@ mod tests {
         let mut entries = chain.entries().to_vec();
         entries.push(approval.confirmed(&old, &chain, Kind::App).unwrap());
         let seen = joined.check(&entries).unwrap();
-        assert_eq!(seen.devices().len(), 2);
+        assert_eq!(seen.devices(), [old.device("Desktop", Kind::App), new.device("Phone", Kind::App)]);
         let (a, b) = (chain.keys(&old).unwrap(), seen.keys(&new).unwrap());
         assert_eq!(a.last().unwrap().id(), b.last().unwrap().id());
     }
@@ -310,6 +310,18 @@ mod tests {
             approval.confirmed(&old, &longer, Kind::App).err(),
             Some(Error::WrongPlace)
         );
+
+        // The right device, but with another box key or name.
+        let mine = new.device("Phone", Kind::App);
+        let mut other_box = mine.clone();
+        other_box.receive = other.device("x", Kind::App).receive;
+        let mut other_name = mine;
+        other_name.name = "Other".into();
+        for device in [other_box, other_name] {
+            let mut entries = chain.entries().to_vec();
+            entries.push(chain.add(&old, device).unwrap());
+            assert_eq!(joined.check(&entries).err(), Some(Error::Swapped));
+        }
 
         // A chain the hub made up, with the new device in it.
         let (made_up, _) = Chain::start(&other, "Desktop").unwrap();

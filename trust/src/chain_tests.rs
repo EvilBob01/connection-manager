@@ -668,7 +668,9 @@ fn a_late_repair_shows_which_devices_are_back() {
     let mut u = user();
     let stay = [app(&u.desktop, "Desktop"), app(&u.phone, "Phone")];
     let late = repaired(&u.chain, &u.recovery, &stay);
-    push(&mut u.chain, |c| c.remove(&u.desktop, &[u.phone.id()], NOTHING));
+    push(&mut u.chain, |c| {
+        c.remove(&u.desktop, &[u.phone.id()], NOTHING)
+    });
     let before = u.chain.devices().to_vec();
     assert_eq!(u.chain.update(&late), Ok(Update::Repaired));
     let back = u.chain.devices().iter().filter(|d| !before.contains(d));
@@ -691,4 +693,101 @@ fn a_repair_does_not_have_to_be_tried_again() {
     assert_eq!(mine.update(hub.entries()), Err(Error::Branch));
     assert_eq!(hub.update(mine.entries()), Ok(Update::Repaired));
     assert_eq!(hub.devices(), stay);
+}
+
+/// Correctly signed by a trusted device or key, but wrong in one respect.
+#[test]
+fn an_entry_fits_in_one_place_only() {
+    let u = user();
+    let device = app(&DeviceKeys::new(), "A");
+    let good = |number: u64, previous: &Hash, account: &Account| {
+        let key = u.chain.keys(&u.desktop).unwrap().pop().unwrap();
+        let place = place(account, number, previous, &key.id(), &device.id);
+        let body = Body {
+            account: *account,
+            number,
+            previous: *previous,
+            by: By::Device(u.desktop.id()),
+            change: Change::Add {
+                device: device.clone(),
+                sealed: seal(&device.receive, &place, &key).unwrap(),
+            },
+        };
+        with(&u.chain, sign(&body, &[&u.desktop.0]))
+    };
+    let (number, last, account) = (u.chain.state.length, *u.chain.last(), *u.chain.account());
+    assert!(Chain::check(&account, &good(number, &last, &account)).is_ok());
+    for wrong in [
+        good(number + 1, &last, &account),
+        good(number, &NOTHING, &account),
+        good(number, &last, &NOTHING),
+    ] {
+        refused(&u.chain, &wrong, Error::WrongPlace);
+    }
+}
+
+#[test]
+fn a_chain_starts_once_and_by_the_device_it_names() {
+    let u = user();
+    let first: Signed = decode(&u.chain.entries()[0]).unwrap();
+    let start: Body = decode(&first.body).unwrap();
+    let by = By::Device(u.desktop.id());
+    let signers = [&u.desktop.0, &u.recovery.pair()];
+    let again = forge(&u.chain, by, start.change.clone(), &signers);
+    refused(&u.chain, &again, Error::WrongPlace);
+
+    let body = Body {
+        by: By::Device(u.phone.id()),
+        ..start
+    };
+    let entry = sign(&body, &[&u.phone.0, &u.recovery.pair()]);
+    let other = Chain::check(u.chain.account(), &[entry]);
+    assert_eq!(other.err(), Some(Error::WrongPlace));
+}
+
+#[test]
+fn a_list_key_sealed_for_another_place_is_not_used() {
+    let mut u = user();
+    let tablet = DeviceKeys::new();
+    let key = u.chain.keys(&u.phone).unwrap().pop().unwrap();
+    let change = Change::Add {
+        device: app(&tablet, "Tablet"),
+        sealed: seal(&tablet.0.receive(), &NOTHING, &key).unwrap(),
+    };
+    let by = By::Device(u.phone.id());
+    let entries = forge(&u.chain, by, change, &[&u.phone.0]);
+    u.chain.update(&entries).unwrap();
+    assert_eq!(u.chain.keys(&tablet).err(), Some(Error::Encryption));
+}
+
+#[test]
+fn changes_are_counted_until_the_recovery_key_is_used() {
+    let mut u = user();
+    assert_eq!(u.chain.state.changes, 2);
+    push(&mut u.chain, |c| c.remove(&u.desktop, &[u.phone.id()], NOTHING));
+    assert_eq!(u.chain.state.changes, 3);
+    push(&mut u.chain, |c| c.replace_recovery(&u.recovery, NOTHING).map(|(e, _)| e));
+    assert_eq!(u.chain.state.changes, 0);
+}
+
+#[test]
+fn a_new_recovery_key_is_new_in_both_parts() {
+    let u = user();
+    let (old, new) = (u.recovery.pair(), RecoveryKey::new());
+    let recovery = RecoveryPublic {
+        receive: u.chain.recovery().receive,
+        ..new.public()
+    };
+    let key = u.chain.next_key(u.chain.devices(), &recovery, NOTHING).unwrap();
+    let change = Change::ReplaceRecovery { recovery, key };
+    let entries = forge(&u.chain, By::Recovery, change, &[&old, &new.pair()]);
+    refused(&u.chain, &entries, Error::Invalid);
+}
+
+#[test]
+fn a_repair_checks_the_devices_it_names() {
+    let mut u = user();
+    let stay = [app(&u.desktop, "Desktop"), app(&DeviceKeys::new(), "a\nb")];
+    let refused = u.chain.repair(&u.recovery, &stay, NOTHING);
+    assert_eq!(refused.err(), Some(Error::Malformed));
 }

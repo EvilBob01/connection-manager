@@ -343,6 +343,26 @@ mod tests {
     }
 
     #[test]
+    fn the_largest_entry_fits_and_leaves_no_pieces_in_memory() {
+        let key = ListKey::new();
+        let of_size = |n: usize| Item {
+            time: i64::MIN,
+            content: Some(Zeroizing::new(vec![7; n])),
+        };
+        let seal = |item: &Item| SealedItem::seal(&key, &ACCOUNT, "a", 1, item);
+        let deleted = Item {
+            time: i64::MAX,
+            content: None,
+        };
+        for item in [deleted, of_size(0), of_size(1024 * 1024)] {
+            // The buffer never had to grow.
+            assert!(encode(&item).len() <= item.size());
+            assert_eq!(seal(&item).unwrap().open(&key, &ACCOUNT).unwrap(), item);
+        }
+        assert_eq!(seal(&of_size(1024 * 1024 + 1)).err(), Some(Error::Malformed));
+    }
+
+    #[test]
     fn contents_do_not_get_into_logs() {
         let shown = format!("{:?}", item(5, "secret"));
         assert_eq!(shown, "Item { time: 5, .. }");
