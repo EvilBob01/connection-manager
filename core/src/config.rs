@@ -158,6 +158,8 @@ pub struct Session {
     pub x11: bool,
     pub agent_forward: bool,
     pub compression: bool,
+    /// SSH: also accept outdated methods, which old network gear needs.
+    pub old_ssh: bool,
     /// SSH forwards, one per entry: `L 8080:localhost:80`, `R 9000:localhost:9000`, `D 1080`.
     pub tunnels: Vec<String>,
     pub serial: SerialSettings,
@@ -167,6 +169,9 @@ pub struct Session {
     /// Save the terminal output of this session to a log file.
     pub log: bool,
 }
+
+/// What the option `old_ssh` is called on the screen.
+pub const OLD_SSH: &str = "Allow old, weaker SSH methods";
 
 impl Session {
     pub fn new(protocol: Protocol) -> Self {

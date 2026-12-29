@@ -94,6 +94,16 @@ impl TabViewer for Viewer<'_> {
             } else if close || (free && key_enter) {
                 self.actions.push(Action::Close(tab.id));
             }
+            // The words of the system's ssh when it shares no method.
+            if tab.session.protocol == Protocol::Ssh
+                && !tab.session.old_ssh
+                && tab.term.shows("Unable to negotiate with")
+            {
+                ui.label(format!(
+                    "This device may only offer outdated methods. To allow them, edit the \
+                     session and turn on \"{OLD_SSH}\"."
+                ));
+            }
         }
         let s = self.settings;
         let rect = ui.available_rect_before_wrap();
