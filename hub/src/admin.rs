@@ -102,12 +102,7 @@ impl Hub {
         self.step(|tx| invite(tx, None, None, true, true, now))
     }
 
-    pub fn invite(
-        &self,
-        proof: Proof,
-        make_admin: bool,
-        now: Time,
-    ) -> Result<Zeroizing<[u8; 32]>> {
+    pub fn invite(&self, proof: Proof, make_admin: bool, now: Time) -> Result<Zeroizing<[u8; 32]>> {
         self.proven(proof, now, |tx, me| {
             check_admin(me)?;
             invite(tx, Some(me.id), None, make_admin, true, now)

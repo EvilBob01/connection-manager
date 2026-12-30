@@ -216,10 +216,7 @@ mod tests {
     #[test]
     fn made_up_names_do_not_wash_away_addresses_and_devices() {
         let mut attempts = Attempts::default();
-        let keep = [
-            Key::Address(IpAddr::V4(1.into())),
-            Key::Device([1; 32]),
-        ];
+        let keep = [Key::Address(IpAddr::V4(1.into())), Key::Device([1; 32])];
         for key in &keep {
             (0..20).for_each(|_| _ = attempts.begin(key.clone(), LONGEST, 0));
             attempts.0.get_mut(key).unwrap().waiting = 0;
@@ -242,6 +239,21 @@ mod tests {
             attempts.0.get_mut(&key).unwrap().waiting = 0;
         }
         assert_eq!(attempts.0[&keep[1]].wrong, 20);
+    }
+
+    #[test]
+    fn what_is_a_day_old_goes_first() {
+        let mut attempts = Attempts::default();
+        for (key, now) in [([1; 32], 0), ([2; 32], 1)] {
+            attempts.begin(Key::Device(key), LONGEST, now);
+            attempts.0.get_mut(&Key::Device(key)).unwrap().waiting = 0;
+        }
+        for i in 2..REMEMBERED {
+            attempts.0.insert(Key::Name(i.to_string()), Count::default());
+        }
+        attempts.make_room(DAY + 1);
+        assert_eq!(attempts.0.len(), 1);
+        assert!(attempts.0.contains_key(&Key::Device([2; 32])));
     }
 
     #[test]

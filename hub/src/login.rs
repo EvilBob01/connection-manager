@@ -200,7 +200,10 @@ impl<'a> Counter<'a> {
     }
 
     fn set(&self, tx: &Transaction, wrong: i64, locked: Time) -> Result<()> {
-        let sql = format!("UPDATE {} SET wrong = ?, locked = ? WHERE id = ?", self.table);
+        let sql = format!(
+            "UPDATE {} SET wrong = ?, locked = ? WHERE id = ?",
+            self.table
+        );
         tx.execute(&sql, params![wrong, locked, self.id])?;
         Ok(())
     }
@@ -410,7 +413,7 @@ impl Hub {
             access(tx, device, now)?;
             let account = known(tx, device)?;
             let sql = "SELECT code_at + ? > ? FROM devices WHERE id = ?";
-            let soon = tx.query_row(sql, params![FIRST_CODES, now, device], |r| r.get(0))?;
+            let soon: bool = tx.query_row(sql, params![FIRST_CODES, now, device], |r| r.get(0))?;
             if account.first_device != Some(*device) || !soon {
                 return Err(Error::NotAllowed);
             }

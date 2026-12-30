@@ -461,10 +461,15 @@ fn guessing_from_one_address_gets_slow() {
     ];
     assert_eq!(waits, doubling);
     // Somebody elsewhere does not wait, and a day later nobody does.
-    let turn = s.hub.turn(HOME.parse().unwrap(), "bob", now).unwrap();
-    assert_eq!(turn.until(), now);
+    for elsewhere in [HOME, "2001:db8:0:1::1"] {
+        let turn = s.hub.turn(elsewhere.parse().unwrap(), "bob", now).unwrap();
+        assert_eq!(turn.until(), now, "{elsewhere}");
+    }
     now += DAY + 1;
-    assert_eq!(s.hub.turn(from, "x", now).unwrap().until(), now);
+    for i in 0..4 {
+        let turn = s.hub.turn(from, &format!("x{i}"), now).unwrap();
+        assert_eq!(turn.until(), now);
+    }
 }
 
 #[test]
@@ -521,7 +526,15 @@ fn a_turn_cannot_be_jumped_or_used_for_something_else() {
     assert!(matches!(early, Err(Error::TooEarly)));
     drop(turns);
     let turn = s.hub.turn(from, "bob", NOW).unwrap();
-    let mixed = s.hub.change(Proof { turn, password: PASSWORD, code: &code }, &Change::BackupCodes, NOW + DAY);
+    let mixed = s.hub.change(
+        Proof {
+            turn,
+            password: PASSWORD,
+            code: &code,
+        },
+        &Change::BackupCodes,
+        NOW + DAY,
+    );
     assert!(matches!(mixed, Err(Error::NotAllowed)));
     let turn = s.hub.turn_of(&s.bob.device, NOW).unwrap();
     let mixed = s.hub.login(turn, PASSWORD, &code, &device(), "PC", NOW);
@@ -586,7 +599,14 @@ fn what_happens_while_a_password_is_checked_counts() {
         let sql = "UPDATE accounts SET password = ?";
         hub.step(|tx| Ok(tx.execute(sql, [other])?)).unwrap();
     });
-    refused(change(&s.hub, &bob, OTHER, &next, &Change::BackupCodes, NOW));
+    refused(change(
+        &s.hub,
+        &bob,
+        OTHER,
+        &next,
+        &Change::BackupCodes,
+        NOW,
+    ));
 
     meanwhile(&s.hub, move |hub| hub.leave(&bob, NOW).unwrap());
     let late = change(&s.hub, &bob, PASSWORD, &next, &Change::BackupCodes, NOW);
@@ -641,9 +661,18 @@ fn a_thief_cannot_see_when_the_password_was_right() {
         for _ in 0..4 {
             refused(s.hub.enter_code(&phone, "", NOW));
         }
-        refused(change(&s.hub, &phone, password, "", &Change::BackupCodes, NOW));
+        refused(change(
+            &s.hub,
+            &phone,
+            password,
+            "",
+            &Change::BackupCodes,
+            NOW,
+        ));
         let new = s.hub.notices(&phone, last, NOW).unwrap();
-        new.into_iter().map(|n| (n.event, n.about)).collect::<Vec<_>>()
+        new.into_iter()
+            .map(|n| (n.event, n.about))
+            .collect::<Vec<_>>()
     });
     assert_eq!(seen[0], [(Event::WrongCodes, "Phone".to_string())]);
     assert_eq!(seen[0], seen[1]);
@@ -822,7 +851,15 @@ fn a_thief_with_a_device_guesses_slowly_and_disturbs_nobody_else() {
     for _ in 0..13 {
         let turn = s.hub.turn_of(&phone, now).unwrap();
         now = turn.until();
-        refused(s.hub.change(Proof { turn, password: OTHER, code: "" }, &Change::BackupCodes, now));
+        refused(s.hub.change(
+            Proof {
+                turn,
+                password: OTHER,
+                code: "",
+            },
+            &Change::BackupCodes,
+            now,
+        ));
     }
     assert!(now - start > 900);
     let turn = s.hub.turn_of(&s.bob.device, now).unwrap();
@@ -830,6 +867,36 @@ fn a_thief_with_a_device_guesses_slowly_and_disturbs_nobody_else() {
 }
 
 // ---- Administrators
+
+#[test]
+fn the_user_is_told_who_made_them_administrator() {
+    let s = set();
+    make_admin(&s.hub, &s.ann, "bob", NOW).unwrap();
+    make_admin(&s.hub, &s.ann, "bob", NOW).unwrap();
+    s.hub.remove_admin(&s.bob.device, "ann", NOW).unwrap();
+    let last = |p: &Person| s.hub.notices(&p.device, 0, NOW).unwrap().pop().unwrap();
+    let (bob, ann) = (last(&s.bob), last(&s.ann));
+    assert_eq!((bob.event, &bob.about[..]), (Event::MadeAdmin, "ann"));
+    assert_eq!((ann.event, &ann.about[..]), (Event::NoAdmin, "bob"));
+    assert_eq!(events(&s.hub, &s.bob, NOW).len(), 2);
+}
+
+#[test]
+fn a_success_sets_the_count_of_a_known_device_back() {
+    let s = set();
+    let bob = &s.bob.device;
+    let mut now = NOW;
+    for _ in 0..4 {
+        now = s.hub.turn_of(bob, now).unwrap().until();
+    }
+    let code = s.bob.code(now + 30);
+    change(&s.hub, bob, PASSWORD, &code, &Change::BackupCodes, now).unwrap();
+    now += 60;
+    for _ in 0..4 {
+        assert_eq!(s.hub.turn_of(bob, now).unwrap().until(), now);
+    }
+    assert!(s.hub.turn_of(bob, now).unwrap().until() > now);
+}
 
 #[test]
 fn only_administrators_administrate() {
@@ -892,7 +959,6 @@ fn a_reset_gives_a_new_login() {
     for keep in [true, false] {
         let s = set();
         let backup = s.hub.first_backup_codes(&s.bob.device, NOW).unwrap();
-        let ann = &s.ann.device;
         let old = reset(&s.hub, &s.ann, "bob", keep, NOW).unwrap();
         let secret = reset(&s.hub, &s.ann, "bob", keep, NOW).unwrap();
         // The first one is replaced.
@@ -979,7 +1045,9 @@ fn a_reset_waits_until_the_account_is_enabled() {
     let secret = reset(&s.hub, &s.ann, "bob", true, NOW).unwrap();
     s.hub.set_disabled(&s.ann.device, "bob", true, NOW).unwrap();
     assert!(s.bob.accept(&s.hub, &secret, NOW).is_err());
-    s.hub.set_disabled(&s.ann.device, "bob", false, NOW).unwrap();
+    s.hub
+        .set_disabled(&s.ann.device, "bob", false, NOW)
+        .unwrap();
     s.bob.accept(&s.hub, &secret, NOW).unwrap();
 }
 

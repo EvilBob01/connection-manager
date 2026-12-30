@@ -205,6 +205,8 @@ mod tests {
         // The salt differs.
         assert!(stored != Password::new("correct horse battery").unwrap());
         assert!(Password::new("éééééééééééé").is_ok());
+        let longest = "x".repeat(1024);
+        assert!(Password::new(&longest).unwrap().is(&longest));
         for bad in ["elevenchars", "ééééééé", &"x".repeat(1025)] {
             assert!(matches!(Password::new(bad), Err(Error::BadPassword)));
         }
@@ -217,7 +219,8 @@ mod tests {
     #[test]
     fn a_backup_code_can_be_typed_sloppily() {
         let (shown, hash) = backup_code(7);
-        assert_eq!(shown.len(), 19);
+        let groups: Vec<_> = shown.split('-').map(str::len).collect();
+        assert_eq!(groups, [4, 4, 4, 4]);
         let sloppy = shown.to_lowercase().replace('-', " ").replace('0', "o");
         assert!(matches!(Typed::read(&sloppy, 7), Typed::Backup(h) if h == hash));
         assert!(matches!(Typed::read(&shown, 8), Typed::Backup(h) if h != hash));
