@@ -283,14 +283,13 @@ impl Hub {
 
     /// The whole chain, in several steps, so that a long one does not keep
     /// everybody waiting.
-    fn stored(&self, account: i64, id: &ListId) -> Result<Vec<Vec<u8>>> {
+    pub(crate) fn stored(&self, account: i64, id: &ListId) -> Result<Vec<Vec<u8>>> {
         let last = || self.step(|tx| Ok(list(tx, account, id)?.info.last));
         let before = last()?;
         let mut all = Vec::new();
         loop {
             let from = all.len() as i64;
-            let part =
-                self.step(|tx| entries(tx, list(tx, account, id)?.row, from, ANSWER))?;
+            let part = self.step(|tx| entries(tx, list(tx, account, id)?.row, from, ANSWER))?;
             if part.is_empty() {
                 break;
             }

@@ -430,7 +430,10 @@ fn a_thief_cannot_make_the_others_wait_for_ever() {
     let mut l = lists();
     let gone = DeviceKeys::new();
     on_hub(&l.s, &l.s.bob, &gone);
-    let entry = l.chain.add(&l.pc, gone.device("Tablet", Kind::App)).unwrap();
+    let entry = l
+        .chain
+        .add(&l.pc, gone.device("Tablet", Kind::App))
+        .unwrap();
     l.push(&l.pc, std::slice::from_ref(&entry), None).unwrap();
     l.take(entry);
     let cut = |by: &DeviceKeys, now| l.hub().cut_off(&by.id(), &gone.id(), now);
