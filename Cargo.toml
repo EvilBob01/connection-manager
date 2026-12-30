@@ -9,7 +9,7 @@ repository = "https://github.com/EvilBob01/connection-manager"
 readme = "README.md"
 
 [workspace]
-members = [".", "core", "relay", "trust"]
+members = [".", "core", "hub", "relay", "trust"]
 
 # Everything is in the library so that android/build.sh can also build it as
 # the shared library an Android app loads.
