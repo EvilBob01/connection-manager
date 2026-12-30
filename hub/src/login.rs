@@ -171,8 +171,7 @@ fn take_code(
         None => ("accounts", &account.id),
     };
     let sql = format!("SELECT wrong, locked FROM {table} WHERE id = ?");
-    let (wrong, locked): (i64, Time) =
-        tx.query_row(&sql, [id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let (wrong, locked): (i64, Time) = tx.query_row(&sql, [id], |r| Ok((r.get(0)?, r.get(1)?)))?;
     let count = format!("UPDATE {table} SET wrong = ?, locked = ? WHERE id = ?");
 
     let right = match Typed::read(code, account.id) {
@@ -229,11 +228,7 @@ fn add_device(
     tell(tx, account, now, Event::DeviceAdded, name)
 }
 
-fn make_backup_codes(
-    tx: &Transaction,
-    account: i64,
-    now: Time,
-) -> Result<Vec<Zeroizing<String>>> {
+fn make_backup_codes(tx: &Transaction, account: i64, now: Time) -> Result<Vec<Zeroizing<String>>> {
     tx.execute("DELETE FROM backup_codes WHERE account = ?", [account])?;
     let sql = "UPDATE accounts SET first_device = NULL WHERE id = ?";
     tx.execute(sql, [account])?;

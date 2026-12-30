@@ -34,7 +34,10 @@ pub struct InvitationInfo {
 
 fn admin(tx: &Transaction, device: &DeviceId, now: Time) -> Result<i64> {
     let access = access(tx, device, now)?;
-    access.admin.then_some(access.account).ok_or(Error::NotAllowed)
+    access
+        .admin
+        .then_some(access.account)
+        .ok_or(Error::NotAllowed)
 }
 
 fn named(tx: &Transaction, name: &str) -> Result<Account> {
@@ -87,7 +90,16 @@ impl Hub {
         make_admin: bool,
         now: Time,
     ) -> Result<Zeroizing<[u8; 32]>> {
-        self.step(|tx| invite(tx, Some(admin(tx, device, now)?), None, make_admin, true, now))
+        self.step(|tx| {
+            invite(
+                tx,
+                Some(admin(tx, device, now)?),
+                None,
+                make_admin,
+                true,
+                now,
+            )
+        })
     }
 
     /// An invitation with which the user chooses a new password and

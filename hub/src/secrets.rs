@@ -3,7 +3,7 @@
 use argon2::{Algorithm, Argon2, Params, Version};
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use rusqlite::ToSql;
-use rusqlite::types::{FromSql, FromSqlResult, ToSqlOutput, ValueRef};
+use rusqlite::types::{Assign, FromSql, FromSqlResult, ValueRef};
 use sha1::Sha1;
 use sha2::{Digest as _, Sha256};
 use subtle::ConstantTimeEq as _;
@@ -69,8 +69,8 @@ impl Password {
 }
 
 impl ToSql for Password {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        self.0.to_sql()
+    fn to_sql(&self, to: Assign) -> rusqlite::Result<()> {
+        self.0.to_sql(to)
     }
 }
 
@@ -217,7 +217,15 @@ mod tests {
         assert!(matches!(Typed::read(&sloppy, 7), Typed::Backup(h) if h == hash));
         assert!(matches!(Typed::read(&shown, 8), Typed::Backup(h) if h != hash));
         assert!(matches!(Typed::read("081 804", 7), Typed::Code(81804)));
-        for other in ["", "12345", "1234567", "12345a", "+12345", "é12345", &shown[1..]] {
+        for other in [
+            "",
+            "12345",
+            "1234567",
+            "12345a",
+            "+12345",
+            "é12345",
+            &shown[1..],
+        ] {
             assert!(matches!(Typed::read(other, 7), Typed::Neither), "{other}");
         }
     }

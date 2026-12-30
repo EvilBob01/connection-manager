@@ -201,7 +201,8 @@ fn a_mistake_does_not_use_up_the_invitation() {
     assert!(matches!(password, Err(Error::BadPassword)));
     let wrong = attempt("carl", PASSWORD, &wrong, "PC");
     assert!(matches!(wrong, Err(Error::WrongCode)));
-    for name in ["", "c arl", "cárl", "carl\n", &"c".repeat(65)] {
+    let long = "c".repeat(65);
+    for name in ["", "c arl", "cárl", "carl\n", &long] {
         let name = attempt(name, PASSWORD, &code, "PC");
         assert!(matches!(name, Err(Error::BadName)));
     }
@@ -256,7 +257,12 @@ fn a_login_adds_the_device_and_tells_the_others() {
     let notices = s.hub.notices(&s.bob.device, 0, NOW).unwrap();
     let last = notices.last().unwrap();
     assert_eq!((last.event, &last.about[..]), (Event::DeviceAdded, "Phone"));
-    assert!(s.hub.notices(&s.bob.device, last.id, NOW).unwrap().is_empty());
+    assert!(
+        s.hub
+            .notices(&s.bob.device, last.id, NOW)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -265,12 +271,21 @@ fn every_wrong_login_looks_the_same() {
     let code = s.bob.code(NOW);
     s.hub.set_disabled(&s.ann.device, "bob", true, NOW).unwrap();
     refused(login(&s.hub, HOME, "bob", PASSWORD, &code, NOW));
-    s.hub.set_disabled(&s.ann.device, "bob", false, NOW).unwrap();
+    s.hub
+        .set_disabled(&s.ann.device, "bob", false, NOW)
+        .unwrap();
     refused(login(&s.hub, HOME, "nobody", PASSWORD, &code, NOW));
     refused(login(&s.hub, HOME, "no such name!", PASSWORD, &code, NOW));
     refused(login(&s.hub, HOME, "", PASSWORD, &code, NOW));
     refused(login(&s.hub, HOME, "bob", OTHER, &code, NOW));
-    refused(login(&s.hub, HOME, "bob", PASSWORD, &s.bob.wrong_code(NOW), NOW));
+    refused(login(
+        &s.hub,
+        HOME,
+        "bob",
+        PASSWORD,
+        &s.bob.wrong_code(NOW),
+        NOW,
+    ));
     refused(login(&s.hub, HOME, "bob", PASSWORD, "", NOW));
     refused(login(&s.hub, HOME, "bob", PASSWORD, &s.ann.code(NOW), NOW));
     // The password that stands for nobody opens nothing.
@@ -319,7 +334,14 @@ fn wrong_codes_lock_out_strangers_but_not_the_user() {
     // Somebody knows the password, and has many addresses.
     let guess = |i: usize, now| {
         let from = format!("198.51.100.{i}");
-        refused(login(&s.hub, &from, "bob", PASSWORD, &s.bob.wrong_code(now), now));
+        refused(login(
+            &s.hub,
+            &from,
+            "bob",
+            PASSWORD,
+            &s.bob.wrong_code(now),
+            now,
+        ));
     };
     (0..4).for_each(|i| guess(i, NOW));
     assert!(!events(&s.hub, &s.bob, NOW).contains(&Event::WrongCodes));
@@ -332,7 +354,9 @@ fn wrong_codes_lock_out_strangers_but_not_the_user() {
     // Guessing on does not make it longer, and says nothing new.
     (5..9).for_each(|i| guess(i, now));
     // The user's own devices and backup codes still work.
-    s.hub.enter_code(&s.bob.device, &s.bob.code(now), now).unwrap();
+    s.hub
+        .enter_code(&s.bob.device, &s.bob.code(now), now)
+        .unwrap();
     now = NOW + 16 * 60;
     guess(10, now);
     // Now twice as long.
@@ -373,7 +397,9 @@ fn one_known_device_cannot_lock_another() {
         refused(s.hub.enter_code(&phone, &s.bob.wrong_code(now), now));
     }
     refused(s.hub.enter_code(&phone, &s.bob.code(now), now));
-    s.hub.enter_code(&s.bob.device, &s.bob.code(now), now).unwrap();
+    s.hub
+        .enter_code(&s.bob.device, &s.bob.code(now), now)
+        .unwrap();
     // Nor new ones.
     login(&s.hub, HOME, "bob", PASSWORD, &s.bob.code(now + 30), now).unwrap();
 }
@@ -392,7 +418,9 @@ fn guessing_from_one_address_gets_slow() {
         now = turn.until();
         refused(s.hub.login(turn, PASSWORD, "000000", &device(), "PC", now));
     }
-    let doubling = [0, 0, 0, 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 900, 900, 900];
+    let doubling = [
+        0, 0, 0, 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 900, 900, 900,
+    ];
     assert_eq!(waits, doubling);
     // Somebody elsewhere does not wait, and a day later nobody does.
     let turn = s.hub.turn(HOME.parse().unwrap(), "bob", now).unwrap();
@@ -406,7 +434,10 @@ fn an_account_of_ones_own_does_not_buy_more_guesses() {
     let s = set();
     let mut now = NOW;
     for i in 0..10 {
-        let turn = s.hub.turn(HOME.parse().unwrap(), &format!("n{i}"), now).unwrap();
+        let turn = s
+            .hub
+            .turn(HOME.parse().unwrap(), &format!("n{i}"), now)
+            .unwrap();
         now = turn.until();
     }
     now += 3600;
@@ -448,9 +479,7 @@ fn a_turn_cannot_be_jumped_or_used_for_something_else() {
     let last = turns.pop().unwrap();
     assert!(last.until() > NOW);
     let code = s.bob.code(NOW);
-    let early = s
-        .hub
-        .login(last, PASSWORD, &code, &device(), "PC", NOW);
+    let early = s.hub.login(last, PASSWORD, &code, &device(), "PC", NOW);
     assert!(matches!(early, Err(Error::TooEarly)));
     drop(turns);
     let turn = s.hub.turn(from, "bob", NOW).unwrap();
@@ -459,9 +488,7 @@ fn a_turn_cannot_be_jumped_or_used_for_something_else() {
         .change(turn, PASSWORD, &code, &Change::BackupCodes, NOW + DAY);
     assert!(matches!(mixed, Err(Error::NotAllowed)));
     let turn = s.hub.turn_of(&s.bob.device, NOW).unwrap();
-    let mixed = s
-        .hub
-        .login(turn, PASSWORD, &code, &device(), "PC", NOW);
+    let mixed = s.hub.login(turn, PASSWORD, &code, &device(), "PC", NOW);
     assert!(matches!(mixed, Err(Error::NotAllowed)));
 }
 
@@ -488,10 +515,16 @@ fn a_removed_device_is_as_unknown_as_any_other() {
 fn a_device_removed_while_its_password_is_checked_changes_nothing() {
     let s = set();
     let turn = s.hub.turn_of(&s.bob.device, NOW).unwrap();
-    s.hub.remove_device(&s.ann.device, &s.bob.device, NOW).unwrap();
-    let late = s
-        .hub
-        .change(turn, PASSWORD, &s.bob.code(NOW), &Change::Password(OTHER), NOW);
+    s.hub
+        .remove_device(&s.ann.device, &s.bob.device, NOW)
+        .unwrap();
+    let late = s.hub.change(
+        turn,
+        PASSWORD,
+        &s.bob.code(NOW),
+        &Change::Password(OTHER),
+        NOW,
+    );
     assert!(matches!(late, Err(Error::Unknown)));
 }
 
@@ -536,7 +569,14 @@ fn changing_the_password_needs_the_old_one_and_a_code() {
     let new = Change::Password(OTHER);
     let (bob, code) = (&s.bob.device, s.bob.code(NOW));
     refused(change(&s.hub, bob, OTHER, &code, &new, NOW));
-    refused(change(&s.hub, bob, PASSWORD, &s.bob.wrong_code(NOW), &new, NOW));
+    refused(change(
+        &s.hub,
+        bob,
+        PASSWORD,
+        &s.bob.wrong_code(NOW),
+        &new,
+        NOW,
+    ));
     refused(change(&s.hub, bob, PASSWORD, "", &new, NOW));
     change(&s.hub, bob, PASSWORD, &code, &new, NOW).unwrap();
     assert!(events(&s.hub, &s.bob, NOW).contains(&Event::PasswordChanged));
@@ -734,7 +774,10 @@ fn a_stolen_device_of_an_administrator_cannot_reset_its_own_account() {
     // And what it made ends when somebody else resets the account.
     s.hub.set_admin(&s.ann.device, "bob", true, NOW).unwrap();
     let made = s.hub.invite(&s.ann.device, true, NOW).unwrap();
-    let reset = s.hub.invite_reset(&s.bob.device, "ann", false, NOW).unwrap();
+    let reset = s
+        .hub
+        .invite_reset(&s.bob.device, "ann", false, NOW)
+        .unwrap();
     let ann = Person::new("ann");
     ann.accept(&s.hub, &reset, NOW).unwrap();
     assert!(s.hub.invitation(&made, NOW).is_err());

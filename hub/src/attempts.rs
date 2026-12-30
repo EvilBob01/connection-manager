@@ -160,7 +160,11 @@ impl Hub {
     fn queue(&self, keys: Vec<Key>, now: Time) -> Result<Turn> {
         let mut attempts = lock(&self.attempts);
         attempts.make_room(now);
-        if attempts.0.get(&keys[0]).is_some_and(|c| c.waiting >= WAITING) {
+        if attempts
+            .0
+            .get(&keys[0])
+            .is_some_and(|c| c.waiting >= WAITING)
+        {
             return Err(Error::Busy);
         }
         let mut until = now;
