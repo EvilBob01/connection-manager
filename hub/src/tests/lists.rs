@@ -756,11 +756,12 @@ fn a_thief_who_keeps_saving_does_not_stop_the_recovery_key() {
         .repair(&l.recovery, &stay, Overview::default().hash())
         .unwrap();
     assert!(l.put(&l.phone, &items[0], None).unwrap());
+    let nothing = Overview::default();
     let push = |revision| Push {
         list: l.chain.account(),
         from: 2,
         entries: &l.chain.entries()[2..],
-        overview: Some(&Overview::default()),
+        overview: Some(&nothing),
         revision: Some(revision),
     };
     changed(l.hub().push(&l.pc.id(), &push(known), NOW));
