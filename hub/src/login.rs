@@ -79,11 +79,14 @@ pub enum Event {
     NoAdmin,
     Disabled,
     Enabled,
+    /// A new list was started, because the recovery key was lost.
+    ListRestarted,
+    OldListDeleted,
     /// Written by a newer version.
     Other,
 }
 
-const EVENTS: [Event; 12] = [
+const EVENTS: [Event; 14] = [
     Event::DeviceAdded,
     Event::DeviceRemoved,
     Event::PasswordChanged,
@@ -96,6 +99,8 @@ const EVENTS: [Event; 12] = [
     Event::NoAdmin,
     Event::Disabled,
     Event::Enabled,
+    Event::ListRestarted,
+    Event::OldListDeleted,
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -557,8 +562,8 @@ impl Hub {
         })
     }
 
-    /// Takes this device itself off the hub. Removing another one needs the
-    /// list of trusted devices, which comes with the connection.
+    /// Takes this device itself off the hub. For another one see
+    /// [`Hub::cut_off`].
     pub fn leave(&self, device: &DeviceId, now: Time) -> Result<()> {
         self.step(|tx| {
             known(tx, device)?;

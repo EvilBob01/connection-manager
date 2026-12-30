@@ -404,6 +404,12 @@ impl Chain {
         Ok(chain)
     }
 
+    /// The first chain that a hub sees of an account. It proves only that
+    /// whoever made it had all the keys in it.
+    pub fn check_new(entries: &[Vec<u8>]) -> Result<Self> {
+        Self::follow(None, entries)
+    }
+
     /// The first chain of a new device whose user typed the recovery key.
     /// The next step is [`Chain::repair`]. Not in a browser.
     pub fn check_with_recovery(
@@ -509,6 +515,11 @@ impl Chain {
 
     pub fn recovery(&self) -> &RecoveryPublic {
         &self.state.recovery
+    }
+
+    /// The number of the last repair.
+    pub fn repairs(&self) -> u64 {
+        self.state.repairs
     }
 
     /// `ListKey::id` of the current list key.
