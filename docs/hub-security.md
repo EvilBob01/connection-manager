@@ -131,22 +131,35 @@ is a chain of signed entries, stored on the hub and copied to every device:
   entry before it, and is signed by a trusted device or by the recovery key.
 - **Replacing the recovery key needs the signatures of the old and the new one.**
 - **A recovery entry** is signed by the recovery key, has a number that only goes up, and names all devices that stay.
-- **The list key is part of the chain.** Each entry that changes it holds the number of the new key, a hash of it, and
+- **The list key is part of the chain.** Each entry that changes it holds a hash of the new key, which also names it, and
   the key itself, encrypted for exactly the devices that are in the list at that point and for the recovery key. Devices
-  take a list key from nowhere else. Otherwise a hub could hand out a key it made itself.
-- **The hub takes an entry only if it follows the current last one.** If two devices make one at the same time, the
+  take a list key from nowhere else. Otherwise a hub could hand out a key it made itself. A dishonest trusted device can
+  encrypt something useless for the others, and nobody else can see it. Such a key is skipped, the older ones still open
+  what they opened before, and removing that device (the chain shows who made the key) or a recovery entry makes a good
+  one.
+- **The number of changes has no limit.** So the chain cannot become full, and a removal or a recovery entry always
+  fits in. A thief with a trusted device can at most make it long and slow to check until that device is removed.
+- **The hub takes an entry only if it follows the current last one,** or begins a branch with a recovery entry as
+  described below. If two devices make one at the same time, the
   second one fetches the new state, checks it and tries again.
 - **The hub can always catch up.** It takes missing entries from any device in the chain if they directly continue what
   it has. For these it checks signatures and order, not the state of the saved list. So it does no lasting harm if a
   device that was behind was the first one to connect after a restore.
 - Every device checks the whole chain and remembers its last entry. If the hub shows something else:
   - an earlier part of the same chain: the hub was restored from a backup, see [below](#the-hubs-folder).
-  - a branch that begins with a recovery entry, signed by the recovery key that is current in **the device's own** chain
-    and with a higher number than it has seen: accepted, and the user is told. This is the way back if a thief removed
-    the user's own devices. An old recovery key that was replaced no longer works.
+  - a branch that begins with a recovery entry, signed by the recovery key that is current in **the device's own**
+    chain, and whose last recovery entry has a higher number than it has seen: accepted, and the user is told. This is
+    the way back if a thief removed the user's own devices. An old recovery key that was replaced no longer works. If
+    two devices were repaired without knowing of each other, the chain with more recovery entries wins, so one more of
+    them joins the two.
   - anything else: refused, and the user is told.
+- **A signed recovery entry stays valid for ever.** The device that makes one takes it over at once and keeps sending it,
+  also if the hub says that it failed. If a device named in it was removed elsewhere in the meantime, that device is
+  back. So whoever accepts a branch compares the devices before and after, asks the user about each one that is back,
+  and removes it again.
 
-**If the recovery key is lost,** a trusted device can start a new chain with a new one. That needs password and code.
+**If the recovery key is lost,** a trusted device can start a new chain with a new one. That needs password and code. The
+new chain has a new random identifier, so that it cannot be taken for the old one, and the saved list is encrypted again.
 The hub keeps the old chain and list until the user deletes them, again with password and code. Otherwise a thief could
 use this way to shut the user out. Only the newest chain decides about access and removals. Devices that are only in the
 old one can use the hub but are not trusted, and any trusted device can take them off the hub. The old chain takes no
@@ -177,9 +190,13 @@ that has not. An old recovery key has to be destroyed, not only replaced.
   change count and hash of each entry in the list. The hub keeps the overview, so that each old entry can still be
   checked by itself when others have already been encrypted again.
 - From then on, the hub takes nothing more under the old key. What is there under the old key stays valid if it is in
-  the overview. Any trusted device encrypts it again with the new key, and can finish what another one left half done.
+  the overview. An entry that did not pass this check is not put into the next overview either, because a removed device
+  may have made it. Any trusted device encrypts the valid ones again with the new key, and can finish what another one
+  left half done.
 - Every device compares the overview with its own copy and sends what it has that is newer. This also shows whether a
   hub hid an entry.
+- A thief with a trusted device can put a false overview into the chain, and good entries then do not pass. The app shows
+  them to the user and encrypts those they want to keep again.
 - A device that was offline gets the new key when it returns, and encrypts its own changes again before it sends them.
 
 **On every hub.** Each saved list holds a card for each device, with its key on every hub it uses. The card is signed
@@ -197,7 +214,7 @@ time inside an entry can be false.
 ## The saved list
 
 - Each entry is encrypted by itself with AES-256-GCM, as saved passwords are today, with a random nonce. The entry's
-  `id`, its change count and the number of the list key are authenticated with it, so a hub cannot swap entries.
+  `id`, its change count and the hash of the list key are authenticated with it, so a hub cannot swap entries.
 - The time of the change is inside. If two devices changed the same entry, the higher change count wins, then the later
   time, then the higher hash of the content, so that all devices decide alike. Encrypting an entry again with a new list
   key changes none of these.
@@ -329,6 +346,8 @@ Each of these must fail safely:
 - a thief's device tries to replace the recovery key, starts a new chain, or changes entries all the time while it is
   being removed;
 - a recovery key that was replaced signs a branch, or is used on a new device;
+- a thief's device hands out useless list keys, or makes a great many changes, and it can still be removed;
+- a hub hides a recovery entry and brings it out later, or two devices are repaired without knowing of each other;
 - a browser tries to add a device, or calls itself an app;
 - somebody changes the card of another device;
 - two devices approve, remove or change the list key at the same time; one stops halfway; one was offline;

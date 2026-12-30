@@ -1,0 +1,24 @@
+[package]
+name = "connection-manager-trust"
+# Not published, and not part of the app yet (docs/hub-design.md, step 2).
+version = "0.0.0"
+publish = false
+edition = "2024"
+rust-version = "1.95"
+description = "Keys, trusted devices and the encrypted list of Connection Manager's hub"
+license = "MIT"
+repository = "https://github.com/EvilBob01/connection-manager"
+
+[dependencies]
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc", "zeroize"] }
+ed25519-dalek = "3"
+getrandom = "0.4"
+hkdf = "0.13"
+hpke = { version = "0.15", default-features = false, features = ["aes", "alloc", "getrandom", "x25519"] }
+postcard = { version = "1", default-features = false, features = ["alloc"] }
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.11"
+zeroize = { version = "1", features = ["serde"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }
