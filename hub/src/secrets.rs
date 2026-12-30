@@ -25,6 +25,9 @@ const COST: (u32, u32) = (19 * 1024, 2);
 #[cfg(test)]
 const COST: (u32, u32) = (8, 1);
 
+#[cfg(test)]
+thread_local!(pub static HASHED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+
 /// A password as stored: 16 bytes of salt, then the hash.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Password([u8; 48]);
@@ -59,6 +62,8 @@ impl Password {
     }
 
     fn hash(password: &str, salt: &[u8]) -> [u8; 32] {
+        #[cfg(test)]
+        HASHED.set(HASHED.get() + 1);
         let params = Params::new(COST.0, COST.1, 1, Some(32)).expect("these are allowed");
         let mut hash = [0; 32];
         Argon2::new(Algorithm::Argon2id, Version::V0x13, params)

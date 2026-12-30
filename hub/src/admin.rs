@@ -1,5 +1,9 @@
-//! What an administrator does. Each function takes the administrator's device
-//! and checks that it still is one.
+//! What an administrator does. Each function checks that they still are one.
+//!
+//! What gives somebody access needs password and code. Otherwise a thief with
+//! an administrator's unlocked device could make an account for themselves,
+//! and with it take over the others. Taking access away needs only the device,
+//! because it may have to be quick.
 
 use connection_manager_trust::keys::DeviceId;
 use rusqlite::{Transaction, params};
@@ -7,7 +11,7 @@ use zeroize::Zeroizing;
 
 use crate::login::{Account, access, by_name, devices, remove_device};
 use crate::secrets::{invitation_hash, random};
-use crate::{DeviceInfo, Error, Event, Hub, Result, Time, account_name, cancel_from, tell};
+use crate::{DeviceInfo, Error, Event, Hub, Proof, Result, Time, account_name, cancel_from, tell};
 
 const INVITATION: Time = 3 * 86400;
 
@@ -38,6 +42,20 @@ fn admin(tx: &Transaction, device: &DeviceId, now: Time) -> Result<i64> {
         .admin
         .then_some(access.account)
         .ok_or(Error::NotAllowed)
+}
+
+fn check_admin(account: &Account) -> Result<()> {
+    account.admin.then_some(()).ok_or(Error::NotAllowed)
+}
+
+fn set_admin(tx: &Transaction, by: i64, account: &Account, on: bool, now: Time) -> Result<()> {
+    if account.admin == on {
+        return Ok(());
+    }
+    let sql = "UPDATE accounts SET admin = ? WHERE id = ?";
+    tx.execute(sql, params![on, account.id])?;
+    let event = if on { Event::MadeAdmin } else { Event::NoAdmin };
+    tell(tx, account.id, now, event, &name_of(tx, by)?)
 }
 
 fn named(tx: &Transaction, name: &str) -> Result<Account> {
@@ -86,19 +104,13 @@ impl Hub {
 
     pub fn invite(
         &self,
-        device: &DeviceId,
+        proof: Proof,
         make_admin: bool,
         now: Time,
     ) -> Result<Zeroizing<[u8; 32]>> {
-        self.step(|tx| {
-            invite(
-                tx,
-                Some(admin(tx, device, now)?),
-                None,
-                make_admin,
-                true,
-                now,
-            )
+        self.proven(proof, now, |tx, me| {
+            check_admin(me)?;
+            invite(tx, Some(me.id), None, make_admin, true, now)
         })
     }
 
@@ -106,21 +118,21 @@ impl Hub {
     /// authenticator. The devices stay on the hub if `keep_devices`.
     pub fn invite_reset(
         &self,
-        device: &DeviceId,
+        proof: Proof,
         name: &str,
         keep_devices: bool,
         now: Time,
     ) -> Result<Zeroizing<[u8; 32]>> {
-        self.step(|tx| {
-            let me = admin(tx, device, now)?;
+        self.proven(proof, now, |tx, me| {
+            check_admin(me)?;
             let account = named(tx, name)?;
-            // The own password needs the old one, also for administrators.
-            if account.id == me {
+            // They have a password and code, or could not do this.
+            if account.id == me.id {
                 return Err(Error::NotAllowed);
             }
             let sql = "UPDATE invitations SET cancelled = 1 WHERE account = ? AND used IS NULL";
             tx.execute(sql, [account.id])?;
-            invite(tx, Some(me), Some(account.id), false, keep_devices, now)
+            invite(tx, Some(me.id), Some(account.id), false, keep_devices, now)
         })
     }
 
@@ -181,21 +193,20 @@ impl Hub {
         })
     }
 
-    pub fn set_admin(&self, device: &DeviceId, name: &str, on: bool, now: Time) -> Result<()> {
+    pub fn make_admin(&self, proof: Proof, name: &str, now: Time) -> Result<()> {
+        self.proven(proof, now, |tx, me| {
+            check_admin(me)?;
+            set_admin(tx, me.id, &named(tx, name)?, true, now)
+        })
+    }
+
+    pub fn remove_admin(&self, device: &DeviceId, name: &str, now: Time) -> Result<()> {
         self.step(|tx| {
             let me = admin(tx, device, now)?;
             let account = named(tx, name)?;
-            if account.admin == on {
-                return Ok(());
-            }
-            if !on {
-                check_not_last(tx, account.id)?;
-                cancel_from(tx, account.id)?;
-            }
-            let sql = "UPDATE accounts SET admin = ? WHERE id = ?";
-            tx.execute(sql, params![on, account.id])?;
-            let event = if on { Event::MadeAdmin } else { Event::NoAdmin };
-            tell(tx, account.id, now, event, &name_of(tx, me)?)
+            check_not_last(tx, account.id)?;
+            cancel_from(tx, account.id)?;
+            set_admin(tx, me, &account, false, now)
         })
     }
 

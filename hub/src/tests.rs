@@ -5,7 +5,7 @@ use std::net::IpAddr;
 use connection_manager_trust::keys::{DeviceId, DeviceKeys};
 use tempfile::TempDir;
 
-use crate::secrets::digits;
+use crate::secrets::{Password, digits};
 use crate::*;
 
 const NOW: Time = 1_800_000_000;
@@ -72,7 +72,7 @@ fn set() -> Set {
     let (ann, bob) = (Person::new("Ann"), Person::new("Bob"));
     let first = hub.invite_first(NOW - 600).unwrap();
     ann.accept(&hub, &first, NOW - 600).unwrap();
-    let second = hub.invite(&ann.device, false, NOW - 600).unwrap();
+    let second = invite(&hub, &ann, false, NOW - 600).unwrap();
     bob.accept(&hub, &second, NOW - 600).unwrap();
     Set {
         folder,
@@ -118,8 +118,46 @@ fn change(
 ) -> Result<Vec<String>> {
     let turn = hub.turn_of(device, now)?;
     let now = turn.until();
-    let codes = hub.change(turn, password, code, change, now)?;
+    let proof = Proof {
+        turn,
+        password,
+        code,
+    };
+    let codes = hub.change(proof, change, now)?;
     Ok(codes.iter().map(|c| c.to_string()).collect())
+}
+
+/// Lets somebody do something that needs password and code. The code may have
+/// been used before, as if time had passed.
+fn as_person<T>(
+    hub: &Hub,
+    person: &Person,
+    now: Time,
+    work: impl FnOnce(Proof) -> Result<T>,
+) -> Result<T> {
+    hub.step(|tx| {
+        let sql = "UPDATE accounts SET code_step = 0 WHERE name = lower(?)";
+        Ok(tx.execute(sql, [person.name])?)
+    })?;
+    work(Proof {
+        turn: hub.turn_of(&person.device, now)?,
+        password: PASSWORD,
+        code: &person.code(now),
+    })
+}
+
+type Secret = zeroize::Zeroizing<[u8; 32]>;
+
+fn invite(hub: &Hub, by: &Person, admin: bool, now: Time) -> Result<Secret> {
+    as_person(hub, by, now, |proof| hub.invite(proof, admin, now))
+}
+
+fn reset(hub: &Hub, by: &Person, name: &str, keep: bool, now: Time) -> Result<Secret> {
+    as_person(hub, by, now, |p| hub.invite_reset(p, name, keep, now))
+}
+
+fn make_admin(hub: &Hub, by: &Person, name: &str, now: Time) -> Result<()> {
+    as_person(hub, by, now, |proof| hub.make_admin(proof, name, now))
 }
 
 // ---- Invitations
@@ -127,7 +165,7 @@ fn change(
 #[test]
 fn an_invitation_says_who_sent_it_and_works_once() {
     let s = set();
-    let secret = s.hub.invite(&s.ann.device, false, NOW).unwrap();
+    let secret = invite(&s.hub, &s.ann, false, NOW).unwrap();
     let shown = s.hub.invitation(&secret, NOW).unwrap();
     assert_eq!(shown.inviter.as_deref(), Some("ann"));
     assert_eq!(shown.reset_of, None);
@@ -151,7 +189,7 @@ fn an_invitation_says_who_sent_it_and_works_once() {
 #[test]
 fn two_devices_with_one_invitation_at_once_make_one_account() {
     let s = set();
-    let secret = s.hub.invite(&s.ann.device, false, NOW).unwrap();
+    let secret = invite(&s.hub, &s.ann, false, NOW).unwrap();
     let people = ["c1", "c2", "c3", "c4", "c5", "c6"].map(Person::new);
     let made = std::thread::scope(|scope| {
         let all = people
@@ -166,7 +204,7 @@ fn two_devices_with_one_invitation_at_once_make_one_account() {
 #[test]
 fn an_invitation_ends_after_three_days_or_when_cancelled() {
     let s = set();
-    let secret = s.hub.invite(&s.ann.device, false, NOW).unwrap();
+    let secret = invite(&s.hub, &s.ann, false, NOW).unwrap();
     assert!(s.hub.invitation(&secret, NOW + 3 * DAY - 1).is_ok());
     let late = Person::new("Carl").accept(&s.hub, &secret, NOW + 3 * DAY);
     assert!(matches!(late, Err(Error::Unknown)));
@@ -183,7 +221,7 @@ fn an_invitation_ends_after_three_days_or_when_cancelled() {
 #[test]
 fn a_mistake_does_not_use_up_the_invitation() {
     let s = set();
-    let secret = s.hub.invite(&s.ann.device, false, NOW).unwrap();
+    let secret = invite(&s.hub, &s.ann, false, NOW).unwrap();
     let carl = Person::new("Carl");
     let (code, wrong) = (carl.code(NOW), carl.wrong_code(NOW));
     let attempt = |name, password, code: &str, called| {
@@ -218,7 +256,7 @@ fn a_mistake_does_not_use_up_the_invitation() {
 #[test]
 fn a_device_cannot_belong_to_two_accounts() {
     let s = set();
-    let secret = s.hub.invite(&s.ann.device, true, NOW).unwrap();
+    let secret = invite(&s.hub, &s.ann, true, NOW).unwrap();
     let mut carl = Person::new("Carl");
     carl.device = s.bob.device;
     let taken = carl.accept(&s.hub, &secret, NOW);
@@ -483,9 +521,7 @@ fn a_turn_cannot_be_jumped_or_used_for_something_else() {
     assert!(matches!(early, Err(Error::TooEarly)));
     drop(turns);
     let turn = s.hub.turn(from, "bob", NOW).unwrap();
-    let mixed = s
-        .hub
-        .change(turn, PASSWORD, &code, &Change::BackupCodes, NOW + DAY);
+    let mixed = s.hub.change(Proof { turn, password: PASSWORD, code: &code }, &Change::BackupCodes, NOW + DAY);
     assert!(matches!(mixed, Err(Error::NotAllowed)));
     let turn = s.hub.turn_of(&s.bob.device, NOW).unwrap();
     let mixed = s.hub.login(turn, PASSWORD, &code, &device(), "PC", NOW);
@@ -511,21 +547,151 @@ fn a_removed_device_is_as_unknown_as_any_other() {
     assert!(events(&s.hub, &s.bob, NOW).contains(&Event::DeviceRemoved));
 }
 
+/// Does something between the check of a password and what follows.
+fn meanwhile(hub: &Hub, what: impl FnOnce(&Hub) + Send + 'static) {
+    *hub.meanwhile.lock().unwrap() = Some(Box::new(what));
+}
+
 #[test]
-fn a_device_removed_while_its_password_is_checked_changes_nothing() {
+fn what_happens_while_a_password_is_checked_counts() {
+    let s = set();
+    let (ann, bob) = (s.ann.device, s.bob.device);
+    let code = s.bob.code(NOW);
+
+    meanwhile(&s.hub, move |hub| {
+        hub.set_disabled(&ann, "bob", true, NOW).unwrap();
+    });
+    refused(login(&s.hub, HOME, "bob", PASSWORD, &code, NOW));
+    s.hub.set_disabled(&ann, "bob", false, NOW).unwrap();
+
+    // Two logins with one key, each with a code of its own.
+    let new = device();
+    let next = s.bob.code(NOW + 30);
+    let turns = [HOME, "192.0.2.2"].map(|a| s.hub.turn(a.parse().unwrap(), "bob", NOW));
+    let [first, second] = turns.map(Result::unwrap);
+    let now = NOW + 10;
+    meanwhile(&s.hub, move |hub| {
+        hub.login(first, PASSWORD, &code, &new, "PC", now).unwrap();
+    });
+    refused(s.hub.login(second, PASSWORD, &next, &new, "PC", now));
+
+    meanwhile(&s.hub, |hub| {
+        let other = Password::new(OTHER).unwrap();
+        let sql = "UPDATE accounts SET password = ?";
+        hub.step(|tx| Ok(tx.execute(sql, [other])?)).unwrap();
+    });
+    refused(login(&s.hub, HOME, "bob", PASSWORD, &next, NOW));
+    meanwhile(&s.hub, |hub| {
+        let other = Password::new(PASSWORD).unwrap();
+        let sql = "UPDATE accounts SET password = ?";
+        hub.step(|tx| Ok(tx.execute(sql, [other])?)).unwrap();
+    });
+    refused(change(&s.hub, &bob, OTHER, &next, &Change::BackupCodes, NOW));
+
+    meanwhile(&s.hub, move |hub| hub.leave(&bob, NOW).unwrap());
+    let late = change(&s.hub, &bob, PASSWORD, &next, &Change::BackupCodes, NOW);
+    assert!(matches!(late, Err(Error::Unknown)), "{late:?}");
+}
+
+#[test]
+fn an_invitation_used_or_cancelled_meanwhile_does_nothing() {
+    let s = set();
+    let secret = invite(&s.hub, &s.ann, false, NOW).unwrap();
+    let ann = s.ann.device;
+    meanwhile(&s.hub, move |hub| hub.cancel(&ann, 3, NOW).unwrap());
+    let late = Person::new("carl").accept(&s.hub, &secret, NOW);
+    assert!(matches!(late, Err(Error::Unknown)), "{late:?}");
+
+    let secret = invite(&s.hub, &s.ann, false, NOW).unwrap();
+    let copy = *secret;
+    meanwhile(&s.hub, move |hub| {
+        Person::new("dora").accept(hub, &copy, NOW).unwrap();
+    });
+    let late = Person::new("carl").accept(&s.hub, &secret, NOW);
+    assert!(matches!(late, Err(Error::Unknown)), "{late:?}");
+    assert_eq!(s.hub.accounts(&ann, NOW).unwrap().len(), 3);
+}
+
+#[test]
+fn every_login_costs_one_password_check() {
+    let s = set();
+    let long = "x".repeat(5000);
+    for (name, password) in [
+        ("bob", PASSWORD),
+        ("bob", OTHER),
+        ("bob", &long),
+        ("nobody", PASSWORD),
+        ("no such name!", ""),
+    ] {
+        let before = secrets::HASHED.get();
+        refused(login(&s.hub, HOME, name, password, "", NOW));
+        assert_eq!(secrets::HASHED.get(), before + 1, "{name}");
+    }
+}
+
+#[test]
+fn a_thief_cannot_see_when_the_password_was_right() {
+    let s = set();
+    let seen = [PASSWORD, OTHER].map(|password| {
+        let phone = {
+            let now = NOW + if password == OTHER { 90 } else { 0 };
+            login(&s.hub, HOME, "bob", PASSWORD, &s.bob.code(now), now).unwrap()
+        };
+        let last = s.hub.notices(&phone, 0, NOW).unwrap().last().unwrap().id;
+        for _ in 0..4 {
+            refused(s.hub.enter_code(&phone, "", NOW));
+        }
+        refused(change(&s.hub, &phone, password, "", &Change::BackupCodes, NOW));
+        let new = s.hub.notices(&phone, last, NOW).unwrap();
+        new.into_iter().map(|n| (n.event, n.about)).collect::<Vec<_>>()
+    });
+    assert_eq!(seen[0], [(Event::WrongCodes, "Phone".to_string())]);
+    assert_eq!(seen[0], seen[1]);
+}
+
+#[test]
+fn a_known_device_makes_one_guess_at_a_time() {
     let s = set();
     let turn = s.hub.turn_of(&s.bob.device, NOW).unwrap();
-    s.hub
-        .remove_device(&s.ann.device, &s.bob.device, NOW)
-        .unwrap();
-    let late = s.hub.change(
-        turn,
-        PASSWORD,
-        &s.bob.code(NOW),
-        &Change::Password(OTHER),
-        NOW,
-    );
-    assert!(matches!(late, Err(Error::Unknown)));
+    let second = s.hub.turn_of(&s.bob.device, NOW);
+    assert!(matches!(second, Err(Error::Busy)));
+    drop(turn);
+    assert!(s.hub.turn_of(&s.bob.device, NOW).is_ok());
+}
+
+#[test]
+fn a_lock_from_a_wrong_clock_does_not_last() {
+    let s = set();
+    let wrong = NOW + 5000 * DAY;
+    for i in 0..5 {
+        let from = format!("198.51.100.{i}");
+        refused(login(&s.hub, &from, "bob", PASSWORD, "", wrong));
+    }
+    login(&s.hub, HOME, "bob", PASSWORD, &s.bob.code(NOW), NOW).unwrap();
+}
+
+#[test]
+fn the_first_backup_codes_are_not_a_way_around_a_code() {
+    let s = set();
+    s.hub.set_code_days(&s.ann.device, 1, NOW).unwrap();
+    let bob = &s.bob.device;
+    let late = s.hub.first_backup_codes(bob, NOW + 2 * DAY);
+    assert!(matches!(late, Err(Error::CodeNeeded)));
+    s.hub.set_code_days(&s.ann.device, 0, NOW).unwrap();
+    let late = s.hub.first_backup_codes(bob, NOW + 2 * DAY);
+    assert!(matches!(late, Err(Error::NotAllowed)));
+}
+
+#[test]
+fn a_device_of_a_disabled_account_is_like_an_unknown_one() {
+    let s = set();
+    s.hub.set_disabled(&s.ann.device, "bob", true, NOW).unwrap();
+    let from: IpAddr = HOME.parse().unwrap();
+    for (name, code) in [("bob", s.bob.code(NOW)), ("ann", s.ann.code(NOW))] {
+        let turn = s.hub.turn(from, name, NOW).unwrap();
+        let result = s.hub.login(turn, PASSWORD, &code, &s.bob.device, "PC", NOW);
+        refused(result);
+    }
 }
 
 #[test]
@@ -541,8 +707,11 @@ fn after_some_days_a_device_needs_a_code() {
     // Until then it sees nothing, and an administrator can do nothing.
     let seen = s.hub.notices(&s.bob.device, 0, last);
     assert!(matches!(seen, Err(Error::CodeNeeded)));
-    let invited = s.hub.invite(&s.ann.device, false, last);
-    assert!(matches!(invited, Err(Error::CodeNeeded)));
+    let accounts = s.hub.accounts(&s.ann.device, last);
+    assert!(matches!(accounts, Err(Error::CodeNeeded)));
+    // Password and code do, and count as the new code.
+    invite(&s.hub, &s.ann, false, last).unwrap();
+    assert!(s.hub.accounts(&s.ann.device, last).is_ok());
     s.hub
         .enter_code(&s.bob.device, &s.bob.code(last), last)
         .unwrap();
@@ -555,7 +724,7 @@ fn users_see_only_what_is_their_own() {
     let mine = s.hub.devices(&s.bob.device, NOW).unwrap();
     assert_eq!(mine.len(), 1);
     assert_eq!(mine[0].id, s.bob.device);
-    s.hub.set_admin(&s.ann.device, "bob", true, NOW).unwrap();
+    make_admin(&s.hub, &s.ann, "bob", NOW).unwrap();
     assert_eq!(events(&s.hub, &s.ann, NOW), [Event::DeviceAdded]);
     assert_eq!(
         events(&s.hub, &s.bob, NOW),
@@ -653,7 +822,7 @@ fn a_thief_with_a_device_guesses_slowly_and_disturbs_nobody_else() {
     for _ in 0..13 {
         let turn = s.hub.turn_of(&phone, now).unwrap();
         now = turn.until();
-        refused(s.hub.change(turn, OTHER, "", &Change::BackupCodes, now));
+        refused(s.hub.change(Proof { turn, password: OTHER, code: "" }, &Change::BackupCodes, now));
     }
     assert!(now - start > 900);
     let turn = s.hub.turn_of(&s.bob.device, now).unwrap();
@@ -669,12 +838,13 @@ fn only_administrators_administrate() {
     fn not<T>(result: Result<T>) {
         assert!(matches!(result, Err(Error::NotAllowed)));
     }
-    not(s.hub.invite(bob, false, NOW));
-    not(s.hub.invite_reset(bob, "ann", true, NOW));
+    not(invite(&s.hub, &s.bob, false, NOW));
+    not(reset(&s.hub, &s.bob, "ann", true, NOW));
     not(s.hub.cancel(bob, 1, NOW));
     not(s.hub.invitations(bob, NOW));
     not(s.hub.accounts(bob, NOW));
-    not(s.hub.set_admin(bob, "bob", true, NOW));
+    not(make_admin(&s.hub, &s.bob, "bob", NOW));
+    not(s.hub.remove_admin(bob, "ann", NOW));
     not(s.hub.set_disabled(bob, "ann", true, NOW));
     not(s.hub.remove_device(bob, &s.ann.device, NOW));
     not(s.hub.set_code_days(bob, 1, NOW));
@@ -683,14 +853,14 @@ fn only_administrators_administrate() {
 #[test]
 fn invitations_end_with_the_power_of_who_made_them() {
     let s = set();
-    s.hub.set_admin(&s.ann.device, "bob", true, NOW).unwrap();
-    let first = s.hub.invite(&s.bob.device, true, NOW).unwrap();
-    s.hub.set_admin(&s.ann.device, "bob", false, NOW).unwrap();
+    make_admin(&s.hub, &s.ann, "bob", NOW).unwrap();
+    let first = invite(&s.hub, &s.bob, true, NOW).unwrap();
+    s.hub.remove_admin(&s.ann.device, "bob", NOW).unwrap();
     assert!(s.hub.invitation(&first, NOW).is_err());
 
-    s.hub.set_admin(&s.ann.device, "bob", true, NOW).unwrap();
+    make_admin(&s.hub, &s.ann, "bob", NOW).unwrap();
     assert!(s.hub.invitation(&first, NOW).is_err());
-    let second = s.hub.invite(&s.bob.device, true, NOW).unwrap();
+    let second = invite(&s.hub, &s.bob, true, NOW).unwrap();
     s.hub.set_disabled(&s.ann.device, "bob", true, NOW).unwrap();
     assert!(s.hub.invitation(&second, NOW).is_err());
     assert!(matches!(
@@ -703,17 +873,17 @@ fn invitations_end_with_the_power_of_who_made_them() {
 fn the_last_administrator_stays() {
     let s = set();
     let ann = &s.ann.device;
-    let last = s.hub.set_admin(ann, "ann", false, NOW);
+    let last = s.hub.remove_admin(ann, "ann", NOW);
     assert!(matches!(last, Err(Error::LastAdmin)));
     let last = s.hub.set_disabled(ann, "ann", true, NOW);
     assert!(matches!(last, Err(Error::LastAdmin)));
     // One who is disabled does not count.
-    s.hub.set_admin(ann, "bob", true, NOW).unwrap();
+    make_admin(&s.hub, &s.ann, "bob", NOW).unwrap();
     s.hub.set_disabled(ann, "bob", true, NOW).unwrap();
-    let last = s.hub.set_admin(ann, "ann", false, NOW);
+    let last = s.hub.remove_admin(ann, "ann", NOW);
     assert!(matches!(last, Err(Error::LastAdmin)));
     s.hub.set_disabled(ann, "bob", false, NOW).unwrap();
-    s.hub.set_admin(ann, "ann", false, NOW).unwrap();
+    s.hub.remove_admin(ann, "ann", NOW).unwrap();
     assert!(!s.hub.access(ann, NOW).unwrap().admin);
 }
 
@@ -723,8 +893,8 @@ fn a_reset_gives_a_new_login() {
         let s = set();
         let backup = s.hub.first_backup_codes(&s.bob.device, NOW).unwrap();
         let ann = &s.ann.device;
-        let old = s.hub.invite_reset(ann, "bob", keep, NOW).unwrap();
-        let secret = s.hub.invite_reset(ann, "bob", keep, NOW).unwrap();
+        let old = reset(&s.hub, &s.ann, "bob", keep, NOW).unwrap();
+        let secret = reset(&s.hub, &s.ann, "bob", keep, NOW).unwrap();
         // The first one is replaced.
         assert!(s.hub.invitation(&old, NOW).is_err());
         let shown = s.hub.invitation(&secret, NOW).unwrap();
@@ -760,29 +930,57 @@ fn a_known_device_can_accept_the_reset() {
     let s = set();
     for keep in [true, false] {
         let ann = &s.ann.device;
-        let secret = s.hub.invite_reset(ann, "bob", keep, NOW).unwrap();
+        let secret = reset(&s.hub, &s.ann, "bob", keep, NOW).unwrap();
         s.bob.accept(&s.hub, &secret, NOW).unwrap();
         assert_eq!(s.hub.devices(&s.bob.device, NOW).unwrap().len(), 1);
     }
 }
 
 #[test]
-fn a_stolen_device_of_an_administrator_cannot_reset_its_own_account() {
+fn a_stolen_device_of_an_administrator_lets_nobody_in() {
     let s = set();
-    let own = s.hub.invite_reset(&s.ann.device, "Ann", true, NOW);
+    let ann = &s.ann.device;
+    // Without password and code there is no invitation, reset or new
+    // administrator, so also no account that could take over the others.
+    let guess = |what: &dyn Fn(Proof) -> Result<()>| {
+        let turn = s.hub.turn_of(ann, NOW).unwrap();
+        let now = turn.until();
+        refused(what(Proof {
+            turn,
+            password: OTHER,
+            code: &s.ann.code(now),
+        }));
+    };
+    guess(&|p| s.hub.invite(p, true, NOW + DAY).map(|_| ()));
+    guess(&|p| s.hub.invite_reset(p, "bob", true, NOW + DAY).map(|_| ()));
+    guess(&|p| s.hub.make_admin(p, "bob", NOW + DAY));
+    assert_eq!(s.hub.invitations(ann, NOW).unwrap().len(), 2);
+    assert!(!s.hub.access(&s.bob.device, NOW).unwrap().admin);
+}
+
+#[test]
+fn a_reset_ends_what_the_account_had_begun() {
+    let s = set();
+    let own = reset(&s.hub, &s.ann, "Ann", true, NOW);
     assert!(matches!(own, Err(Error::NotAllowed)));
-    // And what it made ends when somebody else resets the account.
-    s.hub.set_admin(&s.ann.device, "bob", true, NOW).unwrap();
-    let made = s.hub.invite(&s.ann.device, true, NOW).unwrap();
-    let reset = s
-        .hub
-        .invite_reset(&s.bob.device, "ann", false, NOW)
-        .unwrap();
+    make_admin(&s.hub, &s.ann, "bob", NOW).unwrap();
+    let made = invite(&s.hub, &s.ann, true, NOW).unwrap();
+    let secret = reset(&s.hub, &s.bob, "ann", false, NOW).unwrap();
     let ann = Person::new("ann");
-    ann.accept(&s.hub, &reset, NOW).unwrap();
+    ann.accept(&s.hub, &secret, NOW).unwrap();
     assert!(s.hub.invitation(&made, NOW).is_err());
     assert!(s.hub.access(&s.ann.device, NOW).is_err());
     assert!(s.hub.access(&ann.device, NOW).unwrap().admin);
+}
+
+#[test]
+fn a_reset_waits_until_the_account_is_enabled() {
+    let s = set();
+    let secret = reset(&s.hub, &s.ann, "bob", true, NOW).unwrap();
+    s.hub.set_disabled(&s.ann.device, "bob", true, NOW).unwrap();
+    assert!(s.bob.accept(&s.hub, &secret, NOW).is_err());
+    s.hub.set_disabled(&s.ann.device, "bob", false, NOW).unwrap();
+    s.bob.accept(&s.hub, &secret, NOW).unwrap();
 }
 
 // ---- The folder
@@ -820,7 +1018,7 @@ fn a_newer_folder_is_left_alone() {
 #[test]
 fn no_secret_is_stored_as_it_is() {
     let s = set();
-    let invitation = s.hub.invite(&s.ann.device, false, NOW).unwrap();
+    let invitation = invite(&s.hub, &s.ann, false, NOW).unwrap();
     let codes = s.hub.first_backup_codes(&s.bob.device, NOW).unwrap();
     let mut all = Vec::new();
     for file in std::fs::read_dir(s.folder.path()).unwrap() {

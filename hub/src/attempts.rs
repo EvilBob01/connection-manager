@@ -14,7 +14,9 @@ const FREE: u32 = 3;
 const LONGEST: Time = 15 * 60;
 /// For one name from anywhere. Short, so that nobody can keep the user out.
 const LONGEST_NAME: Time = 10;
-/// How many may wait for one address or device.
+/// How many may wait for one address. At the longest delay they all wait
+/// equally long, so this is also how many guesses that allows at once. For a
+/// known device it is one.
 const WAITING: u32 = 10;
 /// How many addresses, names and devices are remembered.
 const REMEMBERED: usize = 100_000;
@@ -41,7 +43,7 @@ pub struct Attempts(HashMap<Key, Count>);
 
 impl Attempts {
     /// Counts an attempt as wrong until it succeeds, so that many at once are
-    /// slowed down like one after the other.
+    /// slowed down too.
     fn begin(&mut self, key: Key, longest: Time, now: Time) -> Time {
         let count = self.0.entry(key).or_default();
         if now - count.last > DAY {
@@ -63,10 +65,15 @@ impl Attempts {
             return;
         }
         self.0.retain(|_, c| c.waiting > 0 || now - c.last <= DAY);
-        // ponytail: forgets everybody at once. Whoever wants that needs a
-        // hundred thousand attempts for it.
+        // Anybody can make up names, and they only bring ten seconds. For
+        // addresses it takes that many networks. Known devices stay.
         if self.0.len() >= REMEMBERED {
-            self.0.retain(|_, c| c.waiting > 0);
+            self.0
+                .retain(|k, c| c.waiting > 0 || !matches!(k, Key::Name(_)));
+        }
+        if self.0.len() >= REMEMBERED / 2 {
+            self.0
+                .retain(|k, c| c.waiting > 0 || matches!(k, Key::Device(_)));
         }
     }
 }
@@ -110,14 +117,15 @@ impl Turn {
     }
 
     /// It was right. The address keeps its other wrong ones: they may be
-    /// about other accounts, by somebody who has one here too.
+    /// about other accounts, by somebody who has one here too. So does the
+    /// name, or whoever slowed it down could see that somebody logged in.
     pub(crate) fn succeeded(&self) {
         let mut attempts = lock(&self.attempts);
         for key in &self.keys {
             if let Some(count) = attempts.0.get_mut(key) {
                 count.wrong = match key {
-                    Key::Address(_) => count.wrong.saturating_sub(1),
-                    _ => 0,
+                    Key::Device(_) => 0,
+                    _ => count.wrong.saturating_sub(1),
                 };
             }
         }
@@ -144,27 +152,29 @@ fn whose(address: IpAddr) -> IpAddr {
 }
 
 impl Hub {
-    /// For [`Hub::login`]. The name may be anything somebody typed.
+    /// For [`Hub::login`]. The name may be anything somebody typed. The
+    /// address must be the device's own, **never that of a broker**, or all
+    /// who come through it slow each other down.
     pub fn turn(&self, address: IpAddr, name: &str, now: Time) -> Result<Turn> {
         // No account has an empty name.
         let name = crate::account_name(name).unwrap_or_default();
         self.queue(vec![Key::Address(whose(address)), Key::Name(name)], now)
     }
 
-    /// For [`Hub::change`], with a count of its own for each known device.
+    /// For a [`crate::Proof`], with a count of its own for each known device.
     pub fn turn_of(&self, device: &DeviceId, now: Time) -> Result<Turn> {
         self.step(|tx| crate::login::known(tx, device).map(|_| ()))?;
         self.queue(vec![Key::Device(*device)], now)
     }
 
     fn queue(&self, keys: Vec<Key>, now: Time) -> Result<Turn> {
+        let most = match keys[0] {
+            Key::Device(_) => 1,
+            _ => WAITING,
+        };
         let mut attempts = lock(&self.attempts);
         attempts.make_room(now);
-        if attempts
-            .0
-            .get(&keys[0])
-            .is_some_and(|c| c.waiting >= WAITING)
-        {
+        if attempts.0.get(&keys[0]).is_some_and(|c| c.waiting >= most) {
             return Err(Error::Busy);
         }
         let mut until = now;
@@ -201,6 +211,37 @@ mod tests {
         }
         assert!(attempts.0.len() <= REMEMBERED);
         assert!(attempts.0.contains_key(&Key::Address(IpAddr::V4(0.into()))));
+    }
+
+    #[test]
+    fn made_up_names_do_not_wash_away_addresses_and_devices() {
+        let mut attempts = Attempts::default();
+        let keep = [
+            Key::Address(IpAddr::V4(1.into())),
+            Key::Device([1; 32]),
+        ];
+        for key in &keep {
+            (0..20).for_each(|_| _ = attempts.begin(key.clone(), LONGEST, 0));
+            attempts.0.get_mut(key).unwrap().waiting = 0;
+        }
+        for i in 0..250_000u32 {
+            attempts.make_room(0);
+            let key = Key::Name(format!("r{i}"));
+            attempts.begin(key.clone(), LONGEST_NAME, 0);
+            attempts.0.get_mut(&key).unwrap().waiting = 0;
+        }
+        assert!(attempts.0.len() <= REMEMBERED);
+        for key in &keep {
+            assert_eq!(attempts.0[key].wrong, 20);
+        }
+        // Nor do addresses wash away devices.
+        for i in 0..150_000u32 {
+            attempts.make_room(0);
+            let key = Key::Address(IpAddr::V4(i.into()));
+            attempts.begin(key.clone(), LONGEST, 0);
+            attempts.0.get_mut(&key).unwrap().waiting = 0;
+        }
+        assert_eq!(attempts.0[&keep[1]].wrong, 20);
     }
 
     #[test]

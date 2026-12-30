@@ -1,7 +1,7 @@
 //! Invitations, logins, and what a user does with their own account.
 
 use connection_manager_trust::keys::DeviceId;
-use rusqlite::{OptionalExtension as _, Row, Transaction, params};
+use rusqlite::{OptionalExtension as _, Row, ToSql, Transaction, params};
 use zeroize::Zeroizing;
 
 use crate::secrets::{Password, Typed, backup_code, first_step, invitation_hash, step_of};
@@ -15,6 +15,8 @@ const WRONG_CODES: i64 = 5;
 const LOCKED: Time = 15 * 60;
 const LONGEST_LOCK: Time = 86400;
 const BACKUP_CODES: usize = 10;
+/// How long the app may take from the invitation to the backup codes.
+const FIRST_CODES: Time = 86400;
 
 /// What a known device may do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,7 +44,15 @@ pub struct NewLogin<'a> {
     pub code: &'a str,
 }
 
-/// What needs password and code again.
+/// Password and code of somebody on a known device, for what the device's key
+/// alone must not do. The turn is one of [`Hub::turn_of`].
+pub struct Proof<'a> {
+    pub turn: Turn,
+    pub password: &'a str,
+    /// May be a backup code.
+    pub code: &'a str,
+}
+
 pub enum Change<'a> {
     Password(&'a str),
     /// A new authenticator, and a code of it.
@@ -61,7 +71,8 @@ pub enum Event {
     AuthenticatorChanged,
     BackupCodesMade,
     BackupCodeUsed,
-    /// Somebody may know the password.
+    /// Too many wrong ones: from an unknown device, after the right password,
+    /// so somebody may know it; or on the known device it is about.
     WrongCodes,
     Reset,
     MadeAdmin,
@@ -154,6 +165,62 @@ pub(crate) fn access(tx: &Transaction, device: &DeviceId, now: Time) -> Result<A
     })
 }
 
+/// The count of wrong codes: of a known device, or of all others together.
+struct Counter<'a> {
+    table: &'static str,
+    id: &'a dyn ToSql,
+    /// The device's name.
+    about: String,
+    wrong: i64,
+    locked: bool,
+}
+
+impl<'a> Counter<'a> {
+    fn read(
+        tx: &Transaction,
+        account: &'a Account,
+        device: Option<&'a DeviceId>,
+        now: Time,
+    ) -> Result<Self> {
+        let (table, id, about): (_, &dyn ToSql, _) = match device {
+            Some(id) => ("devices", id, "name"),
+            None => ("accounts", &account.id, "''"),
+        };
+        let sql = format!("SELECT wrong, locked, {about} FROM {table} WHERE id = ?");
+        let (wrong, locked, about) =
+            tx.query_row(&sql, [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(Self {
+            table,
+            id,
+            about,
+            wrong,
+            // One further away was set while the clock was wrong.
+            locked: (now + 1..=now + LONGEST_LOCK).contains(&locked),
+        })
+    }
+
+    fn set(&self, tx: &Transaction, wrong: i64, locked: Time) -> Result<()> {
+        let sql = format!("UPDATE {} SET wrong = ?, locked = ? WHERE id = ?", self.table);
+        tx.execute(&sql, params![wrong, locked, self.id])?;
+        Ok(())
+    }
+
+    fn count_wrong(&self, tx: &Transaction, account: &Account, now: Time) -> Result<()> {
+        // Guessing on does not make it longer.
+        if self.locked {
+            return Ok(());
+        }
+        let wrong = self.wrong + 1;
+        if wrong < WRONG_CODES {
+            return self.set(tx, wrong, 0);
+        }
+        let twice = (wrong - WRONG_CODES).min(10);
+        let until = now + (LOCKED << twice).min(LONGEST_LOCK);
+        self.set(tx, wrong, until)?;
+        tell(tx, account.id, now, Event::WrongCodes, &self.about)
+    }
+}
+
 /// Takes the code and marks it as used. `device`: a known one, which has a
 /// count of its own. A wrong code is counted, so **the step must be
 /// completed also if this says no**.
@@ -164,16 +231,9 @@ fn take_code(
     code: &str,
     now: Time,
 ) -> Result<bool> {
-    let (table, id): (_, &dyn rusqlite::ToSql) = match device {
-        Some(id) => ("devices", id),
-        None => ("accounts", &account.id),
-    };
-    let sql = format!("SELECT wrong, locked FROM {table} WHERE id = ?");
-    let (wrong, locked): (i64, Time) = tx.query_row(&sql, [id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-    let count = format!("UPDATE {table} SET wrong = ?, locked = ? WHERE id = ?");
-
+    let counter = Counter::read(tx, account, device, now)?;
     let right = match Typed::read(code, account.id) {
-        Typed::Code(code) if locked <= now => {
+        Typed::Code(code) if !counter.locked => {
             let step = step_of(&account.code_secret, code, now, account.code_step);
             if let Some(step) = step {
                 let sql = "UPDATE accounts SET code_step = ? WHERE id = ?";
@@ -192,21 +252,15 @@ fn take_code(
         _ => false,
     };
     if right {
-        tx.execute(&count, params![0, 0, id])?;
-    } else if locked <= now {
-        let wrong = wrong + 1;
-        let mut locked = 0;
-        if wrong >= WRONG_CODES {
-            let twice = (wrong - WRONG_CODES).min(10);
-            locked = now + (LOCKED << twice).min(LONGEST_LOCK);
-            tell(tx, account.id, now, Event::WrongCodes, "")?;
-        }
-        tx.execute(&count, params![wrong, locked, id])?;
+        counter.set(tx, 0, 0)?;
+    } else {
+        counter.count_wrong(tx, account, now)?;
     }
     Ok(right)
 }
 
-/// Always written, so that every refusal takes as long as the others.
+/// Always written, so that every refusal takes a write to the disk. What
+/// else differs is far shorter than that.
 fn count_refused(tx: &Transaction, refused: bool) -> Result<()> {
     tx.execute("UPDATE hub SET refused = refused + ?", [refused])?;
     Ok(())
@@ -254,7 +308,8 @@ fn invitation(tx: &Transaction, secret: &[u8; 32], now: Time) -> Result<Open> {
         FROM invitations i
         LEFT JOIN accounts a ON a.id = i.inviter
         LEFT JOIN accounts r ON r.id = i.account
-        WHERE i.secret = ? AND i.used IS NULL AND i.cancelled = 0 AND i.expires > ?";
+        WHERE i.secret = ? AND i.used IS NULL AND i.cancelled = 0 AND i.expires > ?
+        AND r.disabled IS NOT 1";
     let found = tx.query_row(sql, params![invitation_hash(secret), now], |r| {
         Ok(Open {
             id: r.get(0)?,
@@ -298,13 +353,10 @@ impl Hub {
             None => account_name(new.name)?,
             Some(_) => String::new(),
         };
-        let password = {
-            let _place = self.place(&self.strangers);
-            Password::new(new.password)?
-        };
+        let step = first_step(new.code_secret, new.code, now)?;
+        let password = self.slowly(&self.strangers, || Password::new(new.password))?;
         self.step(|tx| {
             let open = invitation(tx, secret, now)?;
-            let step = first_step(new.code_secret, new.code, now)?;
             let account = if let Some(id) = open.account {
                 tx.execute(
                     "UPDATE accounts SET password = ?, code_secret = ?, code_step = ?,
@@ -348,15 +400,18 @@ impl Hub {
     }
 
     /// The step after [`Hub::accept`]. Only the device that accepted can do
-    /// it, and once; later it takes password and code.
+    /// it, once and within a day; later it takes password and code.
     pub fn first_backup_codes(
         &self,
         device: &DeviceId,
         now: Time,
     ) -> Result<Vec<Zeroizing<String>>> {
         self.step(|tx| {
+            access(tx, device, now)?;
             let account = known(tx, device)?;
-            if account.first_device != Some(*device) {
+            let sql = "SELECT code_at + ? > ? FROM devices WHERE id = ?";
+            let soon = tx.query_row(sql, params![FIRST_CODES, now, device], |r| r.get(0))?;
+            if account.first_device != Some(*device) || !soon {
                 return Err(Error::NotAllowed);
             }
             make_backup_codes(tx, account.id, now)
@@ -376,22 +431,22 @@ impl Hub {
         turn.check(now)?;
         device_name(called)?;
         let name = turn.name()?;
-        let found = self.step(|tx| match device_account(tx, device)? {
-            Some(_) => Err(Error::NotAllowed),
-            None => by_name(tx, name),
+        let found = self.step(|tx| match known(tx, device) {
+            Ok(_) => Err(Error::NotAllowed),
+            Err(Error::Unknown) => by_name(tx, name),
+            Err(e) => Err(e),
         })?;
         let stored = found.as_ref().map_or(&self.nobody, |a| &a.password);
-        let right = {
-            let _place = self.place(&self.strangers);
-            stored.is(password)
-        };
+        let right = self.slowly(&self.strangers, || stored.is(password));
         let right = self.step(|tx| {
             // Nobody may have changed it since.
             let account = by_name(tx, name)?
                 .filter(|a| right && found.is_some() && !a.disabled && a.password == *stored);
+            // One of a disabled account, or two logins at once.
+            let taken = device_account(tx, device)?.is_some();
             let right = match &account {
-                Some(a) => take_code(tx, a, None, code, now)?,
-                None => false,
+                Some(a) if !taken => take_code(tx, a, None, code, now)?,
+                _ => false,
             };
             count_refused(tx, !right)?;
             if let Some(a) = account.filter(|_| right) {
@@ -420,65 +475,78 @@ impl Hub {
         right.then_some(()).ok_or(Error::Refused)
     }
 
-    /// Returns new backup codes, if these were asked for.
-    pub fn change(
+    /// Does `work` if password and code are right. If the work fails, the code
+    /// is not used up.
+    pub(crate) fn proven<T>(
         &self,
-        turn: Turn,
-        password: &str,
-        code: &str,
-        change: &Change,
+        proof: Proof,
         now: Time,
-    ) -> Result<Vec<Zeroizing<String>>> {
-        turn.check(now)?;
-        let device = turn.device()?;
+        work: impl FnOnce(&Transaction, &Account) -> Result<T>,
+    ) -> Result<T> {
+        proof.turn.check(now)?;
+        let device = proof.turn.device()?;
         let before = self.step(|tx| known(tx, device))?;
-        // What is wrong with the new one is said before the old one is looked
-        // at. Afterwards it would tell a thief that the password was right.
-        let step = match change {
-            Change::Password(new) => Password::check(new).map(|()| None)?,
-            Change::Authenticator { code_secret, code } => {
-                Some(first_step(code_secret, code, now)?)
-            }
-            Change::BackupCodes => None,
-        };
-        let (right, new) = {
-            let _place = self.place(&self.known);
-            let right = before.password.is(password);
-            match change {
-                Change::Password(new) if right => (right, Some(Password::new(new)?)),
-                _ => (right, None),
-            }
-        };
-        let codes = self.step(|tx| {
+        let right = self.slowly(&self.known, || before.password.is(proof.password));
+        let done = self.step(|tx| {
             let account = known(tx, device)?;
             let right = right && account.id == before.id && account.password == before.password;
-            let right = right && take_code(tx, &account, Some(device), code, now)?;
+            let right = if right {
+                take_code(tx, &account, Some(device), proof.code, now)?
+            } else {
+                // Counted like a wrong code. Otherwise the count would tell a
+                // thief when the password was right.
+                Counter::read(tx, &account, Some(device), now)?.count_wrong(tx, &account, now)?;
+                false
+            };
             count_refused(tx, !right)?;
             if !right {
                 return Ok(None);
             }
-            // Whoever locked the account knew the old one.
-            let sql = "UPDATE accounts SET wrong = 0, locked = 0 WHERE id = ?";
-            tx.execute(sql, [account.id])?;
-            match change {
-                Change::Password(_) => {
-                    let sql = "UPDATE accounts SET password = ? WHERE id = ?";
-                    tx.execute(sql, params![new, account.id])?;
-                    tell(tx, account.id, now, Event::PasswordChanged, "")?;
-                    Ok(Some(Vec::new()))
-                }
-                Change::Authenticator { code_secret, .. } => {
-                    let sql = "UPDATE accounts SET code_secret = ?, code_step = ? WHERE id = ?";
-                    tx.execute(sql, params![code_secret, step, account.id])?;
-                    tell(tx, account.id, now, Event::AuthenticatorChanged, "")?;
-                    Ok(Some(Vec::new()))
-                }
-                Change::BackupCodes => Ok(Some(make_backup_codes(tx, account.id, now)?)),
-            }
+            let sql = "UPDATE devices SET code_at = ? WHERE id = ?";
+            tx.execute(sql, params![now, device])?;
+            work(tx, &account).map(Some)
         })?;
-        let codes = codes.ok_or(Error::Refused)?;
-        turn.succeeded();
-        Ok(codes)
+        let done = done.ok_or(Error::Refused)?;
+        proof.turn.succeeded();
+        Ok(done)
+    }
+
+    /// Returns new backup codes, if these were asked for.
+    pub fn change(
+        &self,
+        proof: Proof,
+        change: &Change,
+        now: Time,
+    ) -> Result<Vec<Zeroizing<String>>> {
+        // What is wrong with the new one is said before the old one is looked
+        // at. Afterwards it would tell a thief that the password was right.
+        let (mut new, mut step) = (None, 0);
+        match change {
+            Change::Password(password) => {
+                proof.turn.check(now)?;
+                new = Some(self.slowly(&self.known, || Password::new(password))?);
+            }
+            Change::Authenticator { code_secret, code } => {
+                step = first_step(code_secret, code, now)?;
+            }
+            Change::BackupCodes => {}
+        }
+        self.proven(proof, now, |tx, account| match change {
+            Change::Password(_) => {
+                // Whoever locked the account knew the old one.
+                let sql = "UPDATE accounts SET password = ?, wrong = 0, locked = 0 WHERE id = ?";
+                tx.execute(sql, params![new, account.id])?;
+                tell(tx, account.id, now, Event::PasswordChanged, "")?;
+                Ok(Vec::new())
+            }
+            Change::Authenticator { code_secret, .. } => {
+                let sql = "UPDATE accounts SET code_secret = ?, code_step = ? WHERE id = ?";
+                tx.execute(sql, params![code_secret, step, account.id])?;
+                tell(tx, account.id, now, Event::AuthenticatorChanged, "")?;
+                Ok(Vec::new())
+            }
+            Change::BackupCodes => make_backup_codes(tx, account.id, now),
+        })
     }
 
     /// Takes this device itself off the hub. Removing another one needs the

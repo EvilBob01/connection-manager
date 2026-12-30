@@ -4,8 +4,8 @@
 //!
 //! Nothing here opens a connection. **A [`DeviceId`] passed in must have been
 //! proven by the connection it came over.** Checking passwords takes a while,
-//! so call [`Hub::login`], [`Hub::accept`] and [`Hub::change`] where blocking
-//! is allowed. Every function takes the time, in seconds since 1970.
+//! so call [`Hub::login`], [`Hub::accept`] and whatever takes a [`Proof`]
+//! where blocking is allowed, and limit how many wait there. Every function takes the time, in seconds since 1970.
 
 mod admin;
 mod attempts;
@@ -24,7 +24,7 @@ use rusqlite::{Connection, OptionalExtension as _, Transaction, TransactionBehav
 
 pub use admin::{AccountInfo, InvitationInfo};
 pub use attempts::Turn;
-pub use login::{Access, Change, DeviceInfo, Event, Invitation, NewLogin, Notice};
+pub use login::{Access, Change, DeviceInfo, Event, Invitation, NewLogin, Notice, Proof};
 use secrets::Password;
 
 /// Seconds since 1970.
@@ -162,6 +162,9 @@ pub struct Hub {
     next: AtomicUsize,
     /// Checked when there is no such account, to take the same time.
     nobody: Password,
+    /// Happens between checking a password and what follows from it.
+    #[cfg(test)]
+    meanwhile: Mutex<Option<Box<dyn FnOnce(&Hub) + Send>>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -198,6 +201,8 @@ impl Hub {
             known: Default::default(),
             next: AtomicUsize::new(0),
             nobody: Password::new(&"x".repeat(12))?,
+            #[cfg(test)]
+            meanwhile: Default::default(),
         })
     }
 
@@ -211,9 +216,19 @@ impl Hub {
         Ok(result)
     }
 
-    /// One of a few places to work with a password.
-    fn place<'a>(&self, places: &'a [Mutex<()>]) -> MutexGuard<'a, ()> {
-        lock(&places[self.next.fetch_add(1, Ordering::Relaxed) % places.len()])
+    /// Works with a password, in one of a few places.
+    fn slowly<T>(&self, places: &[Mutex<()>], work: impl FnOnce() -> T) -> T {
+        let place = &places[self.next.fetch_add(1, Ordering::Relaxed) % places.len()];
+        let result = {
+            let _held = lock(place);
+            work()
+        };
+        #[cfg(test)]
+        {
+            let meanwhile = lock(&self.meanwhile).take();
+            meanwhile.into_iter().for_each(|f| f(self));
+        }
+        result
     }
 }
 
