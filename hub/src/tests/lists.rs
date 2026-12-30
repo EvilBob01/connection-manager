@@ -48,7 +48,7 @@ fn lists() -> Lists {
         .chain
         .add(&l.pc, l.phone.device("Phone", Kind::App))
         .unwrap();
-    assert_eq!(l.push(&l.pc, &[entry.clone()], None), Ok(Update::Extended));
+    assert_eq!(l.push(&l.pc, std::slice::from_ref(&entry), None), Ok(Update::Extended));
     l.take(entry);
     l
 }
@@ -277,7 +277,7 @@ fn a_browser_removes_nobody() {
         .chain
         .add(&l.pc, browser.device("Browser", Kind::Browser))
         .unwrap();
-    l.push(&l.pc, &[entry.clone()], None).unwrap();
+    l.push(&l.pc, std::slice::from_ref(&entry), None).unwrap();
     l.take(entry);
     // It may change the saved list.
     assert!(l.put(&browser, &l.item("a", 1, "x"), None).unwrap());
@@ -384,7 +384,7 @@ fn others_wait_a_minute_at_most_for_a_removal() {
         .chain
         .add(&l.pc, third.device("Tablet", Kind::App))
         .unwrap();
-    l.push(&l.pc, &[entry.clone()], None).unwrap();
+    l.push(&l.pc, std::slice::from_ref(&entry), None).unwrap();
     l.take(entry);
 
     l.hub().cut_off(&l.pc.id(), &l.phone.id(), NOW).unwrap();
@@ -431,11 +431,11 @@ fn a_removal_ends_the_wait() {
         .chain
         .add(&l.pc, third.device("Tablet", Kind::App))
         .unwrap();
-    l.push(&l.pc, &[entry.clone()], None).unwrap();
+    l.push(&l.pc, std::slice::from_ref(&entry), None).unwrap();
     l.take(entry);
     l.hub().cut_off(&l.pc.id(), &l.phone.id(), NOW).unwrap();
     let (overview, entry) = l.removal(&l.pc, &l.phone);
-    l.push(&l.pc, &[entry.clone()], Some(&overview)).unwrap();
+    l.push(&l.pc, std::slice::from_ref(&entry), Some(&overview)).unwrap();
     l.take(entry);
     assert!(l.put(&third, &l.item("a", 1, "x"), None).unwrap());
 }
@@ -620,7 +620,10 @@ fn an_entry_needs_a_sensible_identifier() {
         let bad = l.put(&l.pc, &l.item(id, 1, "x"), None);
         assert!(matches!(bad, Err(Error::List(Trust::Malformed))));
     }
-    assert!(l.put(&l.pc, &l.item(&"x".repeat(64), 1, "x"), None).unwrap());
+    assert!(
+        l.put(&l.pc, &l.item(&"x".repeat(64), 1, "x"), None)
+            .unwrap()
+    );
 }
 
 #[test]
@@ -650,7 +653,9 @@ fn a_new_list_leaves_the_old_one_until_it_is_deleted() {
     let wrong = l.s.bob.wrong_code(NOW);
     let list = l.chain.account();
     refused(current.delete_list(l.proof(&l.pc, &wrong), list, NOW));
-    let theirs = as_person(current, &l.s.ann, NOW, |p| current.delete_list(p, list, NOW));
+    let theirs = as_person(current, &l.s.ann, NOW, |p| {
+        current.delete_list(p, list, NOW)
+    });
     unknown(theirs);
     let now = NOW + 10;
     let code = l.s.bob.code(now);

@@ -300,12 +300,7 @@ impl Hub {
     }
 
     /// Nothing if no device has sent it yet.
-    pub fn overview(
-        &self,
-        device: &DeviceId,
-        id: &ListId,
-        now: Time,
-    ) -> Result<Option<Overview>> {
+    pub fn overview(&self, device: &DeviceId, id: &ListId, now: Time) -> Result<Option<Overview>> {
         self.step(|tx| {
             let account = access(tx, device, now)?.account;
             let row = list(tx, account, id)?.row;
