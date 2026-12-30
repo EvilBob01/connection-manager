@@ -5,7 +5,7 @@ version = "0.0.0"
 publish = false
 edition = "2024"
 rust-version = "1.95"
-description = "The hub of Connection Manager: so far accounts and logins"
+description = "The hub of Connection Manager: so far accounts, logins and lists"
 license = "MIT"
 repository = "https://github.com/EvilBob01/connection-manager"
 

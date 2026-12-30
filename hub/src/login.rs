@@ -81,12 +81,14 @@ pub enum Event {
     Enabled,
     /// A new list was started, because the recovery key was lost.
     ListRestarted,
+    /// The recovery key of an older list has made that one current again.
+    ListReturned,
     OldListDeleted,
     /// Written by a newer version.
     Other,
 }
 
-const EVENTS: [Event; 14] = [
+const EVENTS: [Event; 15] = [
     Event::DeviceAdded,
     Event::DeviceRemoved,
     Event::PasswordChanged,
@@ -100,6 +102,7 @@ const EVENTS: [Event; 14] = [
     Event::Disabled,
     Event::Enabled,
     Event::ListRestarted,
+    Event::ListReturned,
     Event::OldListDeleted,
 ];
 

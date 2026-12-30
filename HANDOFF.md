@@ -36,7 +36,9 @@ In this order:
    *Releases* there has begun: the shared library is in `core/`. Still to do in it: the trial of iroh
    on real networks (needs the owner's devices). On simulated ones it did what the hub needs: see *How it could work*
    there; the program is on the branch `iroh-test`. The part of step 2 that does not need the network has begun too:
-   keys, trusted devices and the encrypted list, in `trust/`, and accounts, invitations and logins, in `hub/`, both used by nothing yet. What follows needs the connection, and so the trial of iroh. The trial with old switches is done; the branch `switch-test` has its program. The design of keys and logins is approved:
+   keys, trusted devices and the encrypted list, in `trust/`, and accounts,
+   invitations, logins and the storage of both lists, in `hub/`, both used by nothing yet. What follows needs the
+   connection, and so the trial of iroh; only restoring a backup does not. The trial with old switches is done; the branch `switch-test` has its program. The design of keys and logins is approved:
    [docs/hub-security.md](docs/hub-security.md).
 2. The tmux trial in [docs/hub-setup.md](docs/hub-setup.md). The VM exists since 2026-12-24 and tmux on it survives
    a logout. Still to do: the owner's firewall rules and VPN, then the trial from the desktop and the phone, which

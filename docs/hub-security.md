@@ -160,7 +160,7 @@ is a chain of signed entries, stored on the hub and copied to every device:
   back. So whoever accepts a branch compares the devices before and after, asks the user about each one that is back,
   and removes it again.
 
-**If the recovery key is lost,** a trusted device can start a new chain with a new one. That needs password and code. The
+**If the recovery key is lost,** a trusted device, but not a browser, can start a new chain with a new one. That needs password and code. The
 new chain has a new random identifier, so that it cannot be taken for the old one, and the saved list is encrypted again.
 The hub keeps the old chain and list until the user deletes them, again with password and code. Otherwise a thief could
 use this way to shut the user out. Only the newest chain decides about access and removals. Devices that are only in the
@@ -178,11 +178,13 @@ that has not. An old recovery key has to be destroyed, not only replaced.
 
 1. Any trusted device, but not a browser, can remove another, with no password. A lost phone may hold the authenticator
    app too, and speed matters more.
-2. It first sends a signed request. The hub cuts that device off within seconds and refuses its key, so that it cannot
-   get in the way of what follows. Sessions that keep running go on, and the app offers to end those that were opened
+2. It first sends a request. The hub cuts that device off within seconds and refuses its key, so that it cannot
+   get in the way of what follows. The request needs no signature of its own, because the connection has proven the
+   device's key. Sessions that keep running go on, and the app offers to end those that were opened
    from that device.
 3. The removal and the new list key then become one entry of the chain. Until it is there, the hub holds back changes
-   from the other devices, for a minute at most.
+   from the other devices, for a minute at most. If the device that asked for this is itself taken off, the one that
+   did so takes over the wait. The recovery key does not wait.
 4. The administrator can also take a device off the hub, but only the user can take it off the list. Such a device can
    log in again with password and code, and can then still open the saved list.
 
@@ -220,6 +222,10 @@ time inside an entry can be false.
 - The time of the change is inside. If two devices changed the same entry, the higher change count wins, then the later
   time, then the higher hash of the content, so that all devices decide alike. Encrypting an entry again with a new list
   key changes none of these.
+- **Any device that may use the hub can fetch the encrypted lists,** also one that is not trusted, because it needs them
+  to join with the recovery key. Without a list key it cannot open them.
+- A change says which version of the entry it replaces. If the hub has another one, the device gets that first.
+- There is no limit on the size of a list, so one user can fill the hub's disk.
 - The hub sees how many entries there are, roughly how large they are (sizes are rounded up) and when they change.
 - The hub can delete entries or show an old state. A device that has seen the newer one notices and sends it again. A
   user whose only device is new cannot notice.
@@ -319,6 +325,7 @@ Otherwise a device that was removed since the backup would be trusted again, and
   signatures, its order and that it continues the one in the backup.
 - If the password or code was changed since the backup, the old ones are back. The user then confirms with a reset
   invitation from the administrator instead.
+- Every device fetches the whole saved list once, as it cannot tell what is new. Otherwise it could miss changes.
 - The device sends its whole copy of the saved list, because the hub's own copy is older.
 - Devices that know a different branch of the chain refuse this one and tell the user. The recovery key settles it.
 - What only the hub knew is lost and has to be done again, and the guide lists it: devices and accounts the

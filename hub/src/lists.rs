@@ -118,13 +118,7 @@ impl Pushed {
         let update = new.update(&[known, push.entries].concat())?;
         let same = old.entries().iter().zip(new.entries());
         let keep = same.take_while(|(a, b)| a == b).count();
-        let repair = match update {
-            Update::Repaired => true,
-            Update::Extended => {
-                Chain::check(id, &new.entries()[..=keep])?.repairs() > old.repairs()
-            }
-            Update::Same | Update::Behind => false,
-        };
+        let repair = new.is_repair(keep);
         Ok(Self {
             old,
             new,
@@ -157,10 +151,14 @@ impl Pushed {
         let sql = "UPDATE lists SET current = 1, holder = NULL, held_until = 0 WHERE id = ?";
         tx.execute(sql, [list.row])?;
         store(tx, list.row, &self.new, self.keep)?;
-        for gone in self.old.devices() {
-            if self.new.device(&gone.id).is_none() && device_account(tx, &gone.id)? == Some(account)
-            {
-                remove_device(tx, &gone.id, now)?;
+        if !list.info.current {
+            tell(tx, account, now, Event::ListReturned, "")?;
+        }
+        // After a restore, the hub may learn of a device and its removal at once.
+        let before = self.old.devices().iter().map(|d| d.id);
+        for gone in before.chain(self.new.added_since(self.keep)) {
+            if self.new.device(&gone).is_none() && device_account(tx, &gone)? == Some(account) {
+                remove_device(tx, &gone, now)?;
             }
         }
         Ok(())
@@ -259,18 +257,49 @@ fn entries(tx: &Transaction, row: i64, from: i64, most: usize) -> Result<Vec<Vec
     Ok(all)
 }
 
+/// While it is there, no other chain of the account is checked.
+struct Checking<'a>(&'a Hub, i64);
+
+impl Drop for Checking<'_> {
+    fn drop(&mut self) {
+        lock(&self.0.checking).remove(&self.1);
+    }
+}
+
 impl Hub {
-    /// Checking a long chain takes a while. Each account always gets the same
-    /// one of a few places, so that somebody with an endless chain does not
-    /// keep everybody waiting.
+    /// Checking a long chain takes a while. Each account can do one at a time,
+    /// so that somebody with an endless chain does not keep others waiting.
     fn check_chain<T>(&self, account: i64, work: impl FnOnce() -> Result<T>) -> Result<T> {
-        let result = {
-            let _held = lock(&self.chains[account as usize % self.chains.len()]);
-            work()
-        };
+        if !lock(&self.checking).insert(account) {
+            return Err(Error::Busy);
+        }
+        let checking = Checking(self, account);
+        let result = work();
+        drop(checking);
         #[cfg(test)]
         self.do_meanwhile();
         result
+    }
+
+    /// The whole chain, in several steps, so that a long one does not keep
+    /// everybody waiting.
+    fn stored(&self, account: i64, id: &ListId) -> Result<Vec<Vec<u8>>> {
+        let last = || self.step(|tx| Ok(list(tx, account, id)?.info.last));
+        let before = last()?;
+        let mut all = Vec::new();
+        loop {
+            let from = all.len() as i64;
+            let part =
+                self.step(|tx| entries(tx, list(tx, account, id)?.row, from, ANSWER))?;
+            if part.is_empty() {
+                break;
+            }
+            all.extend(part);
+        }
+        if last()? != before {
+            return Err(Error::Changed);
+        }
+        Ok(all)
     }
 
     /// The current list comes last.
@@ -399,11 +428,7 @@ impl Hub {
     pub fn push(&self, device: &DeviceId, push: &Push, now: Time) -> Result<Update> {
         let account = self.step(|tx| Ok(access(tx, device, now)?.account))?;
         let pushed = self.check_chain(account, || {
-            let stored = self.step(|tx| {
-                let row = list(tx, account, push.list)?.row;
-                entries(tx, row, 0, usize::MAX)
-            })?;
-            Pushed::check(push.list, &stored, push)
+            Pushed::check(push.list, &self.stored(account, push.list)?, push)
         })?;
         let Pushed {
             old, new, update, ..
@@ -458,8 +483,9 @@ impl Hub {
             if on_hub {
                 remove_device(tx, which, now)?;
             }
-            // Also if somebody else holds it: that may be the thief.
-            if trusted {
+            // Also if somebody else holds it: that may be the thief. But only
+            // once for each device, or a thief could make it last for ever.
+            if trusted && on_hub {
                 let sql = "UPDATE lists SET holder = ?, held_until = ? WHERE id = ?";
                 tx.execute(sql, params![device, now + HOLD, list.row])?;
             }
@@ -470,6 +496,7 @@ impl Hub {
     /// Changes the saved list. Returns the identifiers of the entries that
     /// were **not** stored, because the hub has another version than the
     /// device thought: get that one, and if the device's own wins, try again.
+    /// Send large changes in parts of up to 4 MiB, as others wait meanwhile.
     pub fn put(
         &self,
         device: &DeviceId,
@@ -486,14 +513,15 @@ impl Hub {
             list.check_not_held(device, now)?;
             let mut revision = list.info.revision;
             let mut refused = Vec::new();
+            let mut size = 0;
             for Put { item, replaces } in changes {
                 // A removed device still has the old keys.
                 if item.key != list.key {
                     return Err(Error::Changed);
                 }
                 let bytes = item.to_bytes();
-                if item.id.is_empty() || item.id.len() > LONGEST_ID || bytes.len() > SealedItem::MAX
-                {
+                size += bytes.len();
+                if item.id.is_empty() || item.id.len() > LONGEST_ID || size > ANSWER {
                     return Err(Error::List(trust::Error::Malformed));
                 }
                 let sql = "SELECT item FROM items WHERE list = ? AND id = ?";

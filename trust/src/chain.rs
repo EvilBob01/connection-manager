@@ -517,9 +517,27 @@ impl Chain {
         &self.state.recovery
     }
 
-    /// The number of the last repair.
-    pub fn repairs(&self) -> u64 {
-        self.state.repairs
+    /// Whether this entry is a repair.
+    pub fn is_repair(&self, number: usize) -> bool {
+        matches!(self.change(number), Some(Change::Repair { .. }))
+    }
+
+    /// The devices that the entries from this one on have added, also if they
+    /// were removed again.
+    pub fn added_since(&self, number: usize) -> Vec<DeviceId> {
+        let changes = (number..self.entries.len()).filter_map(|n| self.change(n));
+        let added = changes.flat_map(|change| match change {
+            Change::Start { device, .. } | Change::Add { device, .. } => vec![device],
+            Change::Repair { devices, .. } => devices,
+            Change::Remove { .. } | Change::ReplaceRecovery { .. } => Vec::new(),
+        });
+        added.map(|d| d.id).collect()
+    }
+
+    fn change(&self, number: usize) -> Option<Change> {
+        let signed: Signed = decode(self.entries.get(number)?).ok()?;
+        let body: Body = decode(&signed.body).ok()?;
+        Some(body.change)
     }
 
     /// `ListKey::id` of the current list key.

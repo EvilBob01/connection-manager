@@ -16,6 +16,7 @@ mod secrets;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -45,7 +46,8 @@ pub enum Error {
     CodeNeeded,
     /// Before the turn.
     TooEarly,
-    /// Too many logins wait already for this address or device.
+    /// Too many logins wait already for this address or device, or another
+    /// device is just changing the list.
     Busy,
     NotAllowed,
     /// Somebody has this name.
@@ -216,8 +218,8 @@ pub struct Hub {
     /// them waiting.
     strangers: [Mutex<()>; 4],
     known: [Mutex<()>; 2],
-    /// The same for checking chains.
-    chains: [Mutex<()>; 4],
+    /// The accounts of which a chain is being checked.
+    checking: Mutex<BTreeSet<i64>>,
     next: AtomicUsize,
     /// Checked when there is no such account, to take the same time.
     nobody: Password,
@@ -261,7 +263,7 @@ impl Hub {
             attempts: Default::default(),
             strangers: Default::default(),
             known: Default::default(),
-            chains: Default::default(),
+            checking: Default::default(),
             next: AtomicUsize::new(0),
             nobody: Password::new(&"x".repeat(12))?,
             #[cfg(test)]

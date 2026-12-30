@@ -426,6 +426,97 @@ fn others_wait_a_minute_at_most_for_a_removal() {
 }
 
 #[test]
+fn a_thief_cannot_make_the_others_wait_for_ever() {
+    let mut l = lists();
+    let gone = DeviceKeys::new();
+    on_hub(&l.s, &l.s.bob, &gone);
+    let entry = l.chain.add(&l.pc, gone.device("Tablet", Kind::App)).unwrap();
+    l.push(&l.pc, std::slice::from_ref(&entry), None).unwrap();
+    l.take(entry);
+    let cut = |by: &DeviceKeys, now| l.hub().cut_off(&by.id(), &gone.id(), now);
+    cut(&l.phone, NOW).unwrap();
+    cut(&l.phone, NOW + 50).unwrap();
+    // Nor does a second honest device disturb the first.
+    cut(&l.pc, NOW + 50).unwrap();
+    let item = l.item("a", 1, "x");
+    let put = |now| {
+        let put = Put {
+            item: &item,
+            replaces: None,
+        };
+        l.hub().put(&l.pc.id(), l.chain.account(), &[put], now)
+    };
+    held(put(NOW + 59));
+    assert!(put(NOW + 60).unwrap().is_empty());
+}
+
+#[test]
+fn a_removal_learned_after_a_restore_counts() {
+    let l = lists();
+    let lost = DeviceKeys::new();
+    on_hub(&l.s, &l.s.bob, &lost);
+    let entry = l.chain.add(&l.pc, lost.device("Lost", Kind::App)).unwrap();
+    let mut chain = l.chain.clone();
+    chain
+        .update(&[l.chain.entries(), std::slice::from_ref(&entry)].concat())
+        .unwrap();
+    let nothing = Overview::default();
+    let removal = chain.remove(&l.pc, &[lost.id()], nothing.hash()).unwrap();
+    l.push(&l.pc, &[entry, removal], Some(&nothing)).unwrap();
+    assert!(!l.is_on_hub(&lost));
+    assert!(l.is_on_hub(&l.phone));
+}
+
+#[test]
+fn a_long_chain_comes_in_parts() {
+    let l = lists();
+    l.hub()
+        .step(|tx| {
+            for number in 2..8 {
+                let sql = "INSERT INTO chain SELECT id, ?, zeroblob(1000000) FROM lists";
+                tx.execute(sql, [number])?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let list = l.chain.account();
+    let part = |from| l.hub().chain(&l.pc.id(), list, from, NOW).unwrap().len();
+    assert_eq!((part(0), part(7), part(8)), (7, 1, 0));
+    let account = l.hub().access(&l.pc.id(), NOW).unwrap().account;
+    assert_eq!(l.hub().stored(account, list).unwrap().len(), 8);
+}
+
+#[test]
+fn an_account_checks_one_chain_at_a_time() {
+    let l = lists();
+    let account = l.hub().access(&l.pc.id(), NOW).unwrap().account;
+    lock(&l.hub().checking).insert(account);
+    assert_eq!(l.push(&l.pc, &[], None), Err("Busy".into()));
+    lock(&l.hub().checking).remove(&account);
+    // Free again also after a mistake.
+    l.push(&l.pc, &[vec![0]], None).unwrap_err();
+    assert_eq!(l.push(&l.pc, &[], None), Ok(Update::Same));
+}
+
+#[test]
+fn a_change_has_a_limit_of_size() {
+    let l = lists();
+    let text = "x".repeat(1_000_000);
+    let items = ["a", "b", "c", "d", "e"].map(|id| l.item(id, 1, &text));
+    let changes = items.each_ref().map(|item| Put {
+        item,
+        replaces: None,
+    });
+    let put = |n: usize| {
+        let list = l.chain.account();
+        l.hub().put(&l.pc.id(), list, &changes[..n], NOW)
+    };
+    assert!(matches!(put(5), Err(Error::List(Trust::Malformed))));
+    assert!(l.items().is_empty());
+    assert!(put(4).unwrap().is_empty());
+}
+
+#[test]
 fn a_removal_ends_the_wait() {
     let mut l = lists();
     let third = DeviceKeys::new();
@@ -562,12 +653,18 @@ fn the_hub_catches_up_after_a_restore() {
 #[test]
 fn the_recovery_key_takes_the_list_back() {
     let mut l = lists();
+    let other = DeviceKeys::new();
+    on_hub(&l.s, &l.s.bob, &other);
+    let entry = l
+        .chain
+        .add(&l.pc, other.device("Tablet", Kind::App))
+        .unwrap();
+    l.push(&l.pc, std::slice::from_ref(&entry), None).unwrap();
+    l.take(entry);
     // A thief with the phone removes the computer, and holds the list.
     let (overview, entry) = l.removal(&l.phone, &l.pc);
     l.push(&l.phone, &[entry], Some(&overview)).unwrap();
     assert!(!l.is_on_hub(&l.pc));
-    let other = DeviceKeys::new();
-    on_hub(&l.s, &l.s.bob, &other);
     l.hub().cut_off(&l.phone.id(), &other.id(), NOW).unwrap();
 
     on_hub(&l.s, &l.s.bob, &l.pc);
@@ -678,6 +775,10 @@ fn a_new_list_leaves_the_old_one_until_it_is_deleted() {
 fn a_new_list_needs_password_and_code() {
     let l = lists();
     let (chain, _) = Chain::start(&l.pc, "PC").unwrap();
+    let code = l.s.bob.code(NOW);
+    let mut proof = l.proof(&l.pc, &code);
+    proof.password = OTHER;
+    refused(l.hub().restart_list(proof, chain.entries(), NOW));
     let wrong = l.s.bob.wrong_code(NOW);
     refused(
         l.hub()
@@ -712,6 +813,8 @@ fn the_old_recovery_key_brings_the_old_list_back() {
     };
     let update = l.hub().push(&l.phone.id(), &push, NOW).unwrap();
     assert_eq!(update, Update::Extended);
+    let told = events(l.hub(), &l.s.bob, NOW);
+    assert!(told.contains(&Event::ListReturned));
     let all = l.hub().lists(&l.phone.id(), NOW).unwrap();
     assert_eq!((all[0].id, all[0].current), (*new.account(), false));
     assert_eq!((all[1].id, all[1].current), (*l.chain.account(), true));
