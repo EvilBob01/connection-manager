@@ -486,16 +486,23 @@ fn a_long_chain_comes_in_parts() {
     let part = |from| l.hub().chain(&l.pc.id(), list, from, NOW).unwrap().len();
     assert_eq!((part(0), part(7), part(8)), (7, 1, 0));
     let account = l.hub().access(&l.pc.id(), NOW).unwrap().account;
-    assert_eq!(l.hub().stored(account, list).unwrap().len(), 8);
+    let stored = |length| {
+        let info = ListInfo { length, ..l.info() };
+        l.hub().stored(account, &info)
+    };
+    // What came later is left out.
+    assert_eq!(stored(8).unwrap().len(), 8);
+    assert_eq!(stored(6).unwrap().len(), 6);
+    changed(stored(9));
 }
 
 #[test]
-fn an_account_checks_one_chain_at_a_time() {
+fn a_device_checks_one_chain_at_a_time() {
     let l = lists();
-    let account = l.hub().access(&l.pc.id(), NOW).unwrap().account;
-    lock(&l.hub().checking).insert(account);
+    lock(&l.hub().checking).insert(l.pc.id());
     assert_eq!(l.push(&l.pc, &[], None), Err("Busy".into()));
-    lock(&l.hub().checking).remove(&account);
+    assert_eq!(l.push(&l.phone, &[], None), Ok(Update::Same));
+    lock(&l.hub().checking).remove(&l.pc.id());
     // Free again also after a mistake.
     l.push(&l.pc, &[vec![0]], None).unwrap_err();
     assert_eq!(l.push(&l.pc, &[], None), Ok(Update::Same));
@@ -691,6 +698,55 @@ fn the_recovery_key_takes_the_list_back() {
 }
 
 #[test]
+fn a_thief_who_keeps_changing_the_list_does_not_stop_the_recovery_key() {
+    let mut l = lists();
+    let more = DeviceKeys::new().device("More", Kind::App);
+    let entry = l.chain.add(&l.phone, more).unwrap();
+    let mut thief = l.chain.clone();
+    thief
+        .update(&[l.chain.entries(), std::slice::from_ref(&entry)].concat())
+        .unwrap();
+    let stay = [l.pc.device("PC", Kind::App)];
+    l.chain
+        .repair(&l.recovery, &stay, Overview::default().hash())
+        .unwrap();
+    let push = Push {
+        list: l.chain.account(),
+        from: 2,
+        entries: &l.chain.entries()[2..],
+        overview: Some(&Overview::default()),
+        revision: None,
+    };
+    let (phone, list) = (l.phone.id(), *l.chain.account());
+    meanwhile(l.hub(), move |hub| {
+        let push = Push {
+            list: &list,
+            from: 2,
+            entries: &[entry],
+            overview: None,
+            revision: None,
+        };
+        hub.push(&phone, &push, NOW).unwrap();
+    });
+    changed(l.hub().push(&l.pc.id(), &push, NOW));
+
+    // Now the thief has to wait.
+    let more = DeviceKeys::new().device("More", Kind::App);
+    let next = thief.add(&l.phone, more).unwrap();
+    let another = Push {
+        list: l.chain.account(),
+        from: 3,
+        entries: &[next],
+        overview: None,
+        revision: None,
+    };
+    held(l.hub().push(&l.phone.id(), &another, NOW));
+    let update = l.hub().push(&l.pc.id(), &push, NOW).unwrap();
+    assert_eq!(update, Update::Repaired);
+    assert!(!l.is_on_hub(&l.phone));
+}
+
+#[test]
 fn an_entry_replaces_only_the_version_its_device_knew() {
     let l = lists();
     let one = l.item("a", 1, "one");
@@ -715,6 +771,12 @@ fn an_entry_replaces_only_the_version_its_device_knew() {
     let refused = l.hub().put(&l.pc.id(), list, &changes, NOW).unwrap();
     assert_eq!(refused, ["a"]);
     assert_eq!(l.items(), [(2, two), (3, new)]);
+    // Also the highest count is only a number.
+    let highest = l.item("b", u64::MAX, "x");
+    let (_, new) = l.items().pop().unwrap();
+    assert!(l.put(&l.pc, &highest, Some(new.hash())).unwrap());
+    let lower = l.item("b", 2, "x");
+    assert!(!l.put(&l.pc, &lower, Some(highest.hash())).unwrap());
 }
 
 #[test]

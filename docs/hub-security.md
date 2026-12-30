@@ -184,7 +184,8 @@ that has not. An old recovery key has to be destroyed, not only replaced.
    from that device.
 3. The removal and the new list key then become one entry of the chain. Until it is there, the hub holds back changes
    from the other devices, for a minute at most. If the device that asked for this is itself taken off, the one that
-   did so takes over the wait. The recovery key does not wait.
+   did so takes over the wait. The recovery key does not wait, and
+   if the list has just changed, the others wait for it.
 4. The administrator can also take a device off the hub, but only the user can take it off the list. Such a device can
    log in again with password and code, and can then still open the saved list.
 
@@ -266,7 +267,8 @@ time inside an entry can be false.
 - **An administrator needs them too for whatever gives somebody access:** an invitation, a reset, making somebody an
   administrator, enabling an account, and the number of days after which a code is needed. Otherwise a thief with an administrator's unlocked device could invite themselves as an administrator,
   and then reset the others. Disabling an account, removing a device or an administrator and cancelling an invitation
-  need only the device, because they may have to be quick.
+  need only the device, because they may have to be quick. If a thief keeps taking the user's new devices off the hub,
+  an administrator takes the thief's device off first; then the user can use the recovery key.
 - **After the number of days set by the administrator,** a device must enter a code again before it can use the hub.
 - **Every change is announced** on all the user's devices: a new device, a removal, a new password, a reset. A hub that
   somebody has changed need not do so.
@@ -325,7 +327,8 @@ Otherwise a device that was removed since the backup would be trusted again, and
   signatures, its order and that it continues the one in the backup.
 - If the password or code was changed since the backup, the old ones are back. The user then confirms with a reset
   invitation from the administrator instead.
-- Every device fetches the whole saved list once, as it cannot tell what is new. Otherwise it could miss changes.
+- The hub tells every device to fetch the whole saved list once, as the device cannot tell what is new. Otherwise it
+  could miss changes.
 - The device sends its whole copy of the saved list, because the hub's own copy is older.
 - Devices that know a different branch of the chain refuse this one and tell the user. The recovery key settles it.
 - What only the hub knew is lost and has to be done again, and the guide lists it: devices and accounts the

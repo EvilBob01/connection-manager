@@ -4,9 +4,9 @@
 //! The design and its reasons are in docs/hub-security.md.
 //!
 //! Nothing here opens a connection. **A [`DeviceId`] passed in must have been
-//! proven by the connection it came over.** Checking passwords takes a while,
-//! so call [`Hub::login`], [`Hub::accept`] and whatever takes a [`Proof`]
-//! where blocking is allowed, and limit how many wait there. Every function takes the time, in seconds since 1970.
+//! proven by the connection it came over.** Checking passwords and
+//! chains takes a while, so call [`Hub::login`], [`Hub::accept`],
+//! [`Hub::start_list`], [`Hub::push`] and whatever takes a [`Proof`] where blocking is allowed, and limit how many wait there. Every function takes the time, in seconds since 1970.
 
 mod admin;
 mod attempts;
@@ -46,8 +46,8 @@ pub enum Error {
     CodeNeeded,
     /// Before the turn.
     TooEarly,
-    /// Too many logins wait already for this address or device, or another
-    /// device is just changing the list.
+    /// Too many logins wait already for this address or device, or this device
+    /// is already changing the list.
     Busy,
     NotAllowed,
     /// Somebody has this name.
@@ -204,6 +204,9 @@ CREATE TABLE items (
     list INTEGER NOT NULL REFERENCES lists,
     id TEXT NOT NULL,
     revision INTEGER NOT NULL,
+    -- Of the item, to compare them without reading it.
+    count INTEGER NOT NULL,
+    hash BLOB NOT NULL,
     item BLOB NOT NULL,
     PRIMARY KEY (list, id)
 ) STRICT;
@@ -218,8 +221,8 @@ pub struct Hub {
     /// them waiting.
     strangers: [Mutex<()>; 4],
     known: [Mutex<()>; 2],
-    /// The accounts of which a chain is being checked.
-    checking: Mutex<BTreeSet<i64>>,
+    /// The devices for which a chain is being checked.
+    checking: Mutex<BTreeSet<DeviceId>>,
     next: AtomicUsize,
     /// Checked when there is no such account, to take the same time.
     nobody: Password,

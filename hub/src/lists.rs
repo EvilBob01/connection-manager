@@ -185,6 +185,13 @@ impl List {
     }
 }
 
+/// Only this device may change the lists for a minute.
+fn hold(tx: &Transaction, row: i64, device: &DeviceId, now: Time) -> Result<()> {
+    let sql = "UPDATE lists SET holder = ?, held_until = ? WHERE id = ?";
+    tx.execute(sql, params![device, now + HOLD, row])?;
+    Ok(())
+}
+
 /// Writes what the chain says now. `keep` of its entries are there already.
 fn store(tx: &Transaction, row: i64, chain: &Chain, keep: usize) -> Result<()> {
     tx.execute(
@@ -257,8 +264,8 @@ fn entries(tx: &Transaction, row: i64, from: i64, most: usize) -> Result<Vec<Vec
     Ok(all)
 }
 
-/// While it is there, no other chain of the account is checked.
-struct Checking<'a>(&'a Hub, i64);
+/// While it is there, no other chain is checked for this device.
+struct Checking<'a>(&'a Hub, DeviceId);
 
 impl Drop for Checking<'_> {
     fn drop(&mut self) {
@@ -267,13 +274,14 @@ impl Drop for Checking<'_> {
 }
 
 impl Hub {
-    /// Checking a long chain takes a while. Each account can do one at a time,
-    /// so that somebody with an endless chain does not keep others waiting.
-    fn check_chain<T>(&self, account: i64, work: impl FnOnce() -> Result<T>) -> Result<T> {
-        if !lock(&self.checking).insert(account) {
+    /// Checking a long chain takes a while. Each device can do one at a time,
+    /// so that somebody with an endless chain does not keep others waiting,
+    /// and a thief not the user with the recovery key.
+    fn check_chain<T>(&self, device: &DeviceId, work: impl FnOnce() -> Result<T>) -> Result<T> {
+        if !lock(&self.checking).insert(*device) {
             return Err(Error::Busy);
         }
-        let checking = Checking(self, account);
+        let checking = Checking(self, *device);
         let result = work();
         drop(checking);
         #[cfg(test)]
@@ -282,22 +290,22 @@ impl Hub {
     }
 
     /// The whole chain, in several steps, so that a long one does not keep
-    /// everybody waiting.
-    pub(crate) fn stored(&self, account: i64, id: &ListId) -> Result<Vec<Vec<u8>>> {
-        let last = || self.step(|tx| Ok(list(tx, account, id)?.info.last));
-        let before = last()?;
+    /// everybody waiting. What is added meanwhile is left out.
+    pub(crate) fn stored(&self, account: i64, info: &ListInfo) -> Result<Vec<Vec<u8>>> {
+        let length = info.length as usize;
         let mut all = Vec::new();
-        loop {
+        while all.len() < length {
             let from = all.len() as i64;
-            let part = self.step(|tx| entries(tx, list(tx, account, id)?.row, from, ANSWER))?;
+            let part = self.step(|tx| {
+                let row = list(tx, account, &info.id)?.row;
+                entries(tx, row, from, ANSWER)
+            })?;
             if part.is_empty() {
-                break;
+                return Err(Error::Changed);
             }
             all.extend(part);
         }
-        if last()? != before {
-            return Err(Error::Changed);
-        }
+        all.truncate(length);
         Ok(all)
     }
 
@@ -378,7 +386,7 @@ impl Hub {
                 None => Ok(account),
             }
         })?;
-        let chain = self.check_chain(account, || read_new(device, chain))?;
+        let chain = self.check_chain(device, || read_new(device, chain))?;
         self.step(|tx| {
             if access(tx, device, now)?.account != account || current(tx, account)?.is_some() {
                 return Err(Error::NotAllowed);
@@ -393,8 +401,8 @@ impl Hub {
     pub fn restart_list(&self, proof: Proof, chain: &[Vec<u8>], now: Time) -> Result<()> {
         proof.turn.check(now)?;
         let device = *proof.turn.device()?;
-        let account = self.step(|tx| Ok(crate::login::known(tx, &device)?.id))?;
-        let chain = self.check_chain(account, || read_new(&device, chain))?;
+        self.step(|tx| crate::login::known(tx, &device).map(|_| ()))?;
+        let chain = self.check_chain(&device, || read_new(&device, chain))?;
         self.proven(proof, now, |tx, account| {
             let old = current(tx, account.id)?.ok_or(Error::NotAllowed)?;
             if old.kind(tx, &device)? != Some(Kind::App) {
@@ -425,9 +433,20 @@ impl Hub {
     /// it are taken off the hub too. A device that gets [`Update::Behind`]
     /// has less than the hub.
     pub fn push(&self, device: &DeviceId, push: &Push, now: Time) -> Result<Update> {
-        let account = self.step(|tx| Ok(access(tx, device, now)?.account))?;
-        let pushed = self.check_chain(account, || {
-            Pushed::check(push.list, &self.stored(account, push.list)?, push)
+        let read = || {
+            self.step(|tx| {
+                let account = access(tx, device, now)?.account;
+                Ok((account, list(tx, account, push.list)?.info))
+            })
+        };
+        let (account, info) = read()?;
+        let pushed = self.check_chain(device, || {
+            let stored = self.stored(account, &info)?;
+            match Pushed::check(push.list, &stored, push) {
+                // Perhaps parts of two branches were read.
+                Err(_) if read()?.1.last != info.last => Err(Error::Changed),
+                result => result,
+            }
         })?;
         let Pushed {
             old, new, update, ..
@@ -441,13 +460,18 @@ impl Hub {
             return Err(Error::List(trust::Error::NotInOverview));
         }
 
-        self.step(|tx| {
+        let done = self.step(|tx| {
             if access(tx, device, now)?.account != account {
                 return Err(Error::Unknown);
             }
             let list = list(tx, account, push.list)?;
             if list.info.last != *old.last() {
-                return Err(Error::Changed);
+                // A thief who keeps changing the list must not get in the way
+                // of the recovery key: the next attempt will fit.
+                if pushed.repair {
+                    hold(tx, list.row, device, now)?;
+                }
+                return Ok(None);
             }
             if let Update::Extended | Update::Repaired = update {
                 if push.revision.is_some_and(|r| r != list.info.revision) {
@@ -459,8 +483,9 @@ impl Hub {
                 let sql = "UPDATE lists SET overview = ? WHERE id = ?";
                 tx.execute(sql, params![overview.map(Overview::to_bytes), list.row])?;
             }
-            Ok(update)
-        })
+            Ok(Some(update))
+        })?;
+        done.ok_or(Error::Changed)
     }
 
     /// The first step of removing a device: it is off the hub at once, and
@@ -485,8 +510,7 @@ impl Hub {
             // Also if somebody else holds it: that may be the thief. But only
             // once for each device, or a thief could make it last for ever.
             if trusted && on_hub {
-                let sql = "UPDATE lists SET holder = ?, held_until = ? WHERE id = ?";
-                tx.execute(sql, params![device, now + HOLD, list.row])?;
+                hold(tx, list.row, device, now)?;
             }
             Ok(())
         })
@@ -520,23 +544,33 @@ impl Hub {
                 }
                 let bytes = item.to_bytes();
                 size += bytes.len();
-                if item.id.is_empty() || item.id.len() > LONGEST_ID || size > ANSWER {
+                let too_long = bytes.len() > SealedItem::MAX || size > ANSWER;
+                if item.id.is_empty() || item.id.len() > LONGEST_ID || too_long {
                     return Err(Error::List(trust::Error::Malformed));
                 }
-                let sql = "SELECT item FROM items WHERE list = ? AND id = ?";
-                let there: Option<Vec<u8>> = tx
-                    .query_row(sql, params![list.row, item.id], |r| r.get(0))
+                let sql = "SELECT count, hash FROM items WHERE list = ? AND id = ?";
+                let there: Option<(i64, Hash)> = tx
+                    .query_row(sql, params![list.row, item.id], |r| {
+                        Ok((r.get(0)?, r.get(1)?))
+                    })
                     .optional()?;
-                let there = there.map(|b| SealedItem::from_bytes(&b)).transpose()?;
-                let fits = there.as_ref().map(SealedItem::hash) == *replaces;
-                if !fits || there.is_some_and(|t| t.count > item.count) {
+                let fits = there.map(|(_, hash)| hash) == *replaces;
+                if !fits || there.is_some_and(|(count, _)| count as u64 > item.count) {
                     refused.push(item.id.clone());
                     continue;
                 }
                 revision += 1;
                 tx.execute(
-                    "INSERT OR REPLACE INTO items (list, id, revision, item) VALUES (?, ?, ?, ?)",
-                    params![list.row, item.id, revision, bytes],
+                    "INSERT OR REPLACE INTO items (list, id, revision, count, hash, item)
+                        VALUES (?, ?, ?, ?, ?, ?)",
+                    params![
+                        list.row,
+                        item.id,
+                        revision,
+                        item.count as i64,
+                        item.hash(),
+                        bytes
+                    ],
                 )?;
             }
             let sql = "UPDATE lists SET revision = ? WHERE id = ?";
