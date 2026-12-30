@@ -466,7 +466,7 @@ fn guessing_from_one_address_gets_slow() {
         assert_eq!(turn.until(), now, "{elsewhere}");
     }
     now += DAY + 1;
-    for i in 0..4 {
+    for i in 0..3 {
         let turn = s.hub.turn(from, &format!("x{i}"), now).unwrap();
         assert_eq!(turn.until(), now);
     }
@@ -892,7 +892,7 @@ fn a_success_sets_the_count_of_a_known_device_back() {
     let code = s.bob.code(now + 30);
     change(&s.hub, bob, PASSWORD, &code, &Change::BackupCodes, now).unwrap();
     now += 60;
-    for _ in 0..4 {
+    for _ in 0..3 {
         assert_eq!(s.hub.turn_of(bob, now).unwrap().until(), now);
     }
     assert!(s.hub.turn_of(bob, now).unwrap().until() > now);

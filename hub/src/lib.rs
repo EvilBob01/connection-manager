@@ -164,8 +164,11 @@ pub struct Hub {
     nobody: Password,
     /// Happens between checking a password and what follows from it.
     #[cfg(test)]
-    meanwhile: Mutex<Option<Box<dyn FnOnce(&Hub) + Send>>>,
+    meanwhile: Mutex<Option<Meanwhile>>,
 }
+
+#[cfg(test)]
+type Meanwhile = Box<dyn FnOnce(&Hub) + Send>;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     // Nothing is left half done by a panic: a transaction is rolled back.
