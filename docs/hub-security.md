@@ -137,10 +137,8 @@ is a chain of signed entries, stored on the hub and copied to every device:
   encrypt something useless for the others, and nobody else can see it. Such a key is skipped, the older ones still open
   what they opened before, and removing that device (the chain shows who made the key) or a recovery entry makes a good
   one.
-- **At most 1,000 changes** fit between two entries signed by the recovery key, and 10,000 entries in all. Otherwise a
-  thief with a trusted device could fill the chain until not even a recovery entry fits in. At the first limit a device
-  can be removed only with the recovery key, and without that key a new chain is needed. So the hub also limits how many
-  changes one device makes in a day.
+- **The number of changes has no limit.** So the chain cannot become full, and a removal or a recovery entry always
+  fits in. A thief with a trusted device can at most make it long and slow to check until that device is removed.
 - **The hub takes an entry only if it follows the current last one,** or begins a branch with a recovery entry as
   described below. If two devices make one at the same time, the
   second one fetches the new state, checks it and tries again.
@@ -348,7 +346,7 @@ Each of these must fail safely:
 - a thief's device tries to replace the recovery key, starts a new chain, or changes entries all the time while it is
   being removed;
 - a recovery key that was replaced signs a branch, or is used on a new device;
-- a thief's device hands out useless list keys, or fills the chain with changes, and the recovery key still helps;
+- a thief's device hands out useless list keys, or makes a great many changes, and it can still be removed;
 - a hub hides a recovery entry and brings it out later, or two devices are repaired without knowing of each other;
 - a browser tries to add a device, or calls itself an app;
 - somebody changes the card of another device;

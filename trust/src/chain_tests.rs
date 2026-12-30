@@ -592,24 +592,20 @@ fn a_device_that_is_given_an_older_key_notices() {
 }
 
 #[test]
-fn a_full_chain_can_still_be_repaired() {
+fn a_thief_cannot_fill_the_chain() {
     let mut u = user();
     // As if a thief had added and removed devices all the time.
-    u.chain.state.changes = MAX_CHANGES - 1;
-    let add = |chain: &Chain| chain.add(&u.phone, app(&DeviceKeys::new(), "A"));
-    let after = |chain: &Chain, entry: &[u8]| State::after(Some(chain.state.clone()), entry);
-    let entry = add(&u.chain).unwrap();
-    u.chain.state = after(&u.chain, &entry).ok().unwrap();
-    assert_eq!(add(&u.chain).err(), Some(Error::Full));
+    u.chain.state.length = 1_000_000_000;
     let gone = [u.phone.id()];
-    let removed = u.chain.remove(&u.desktop, &gone, NOTHING);
-    assert_eq!(removed.err(), Some(Error::Full));
-
+    let entry = u.chain.remove(&u.desktop, &gone, NOTHING).unwrap();
+    u.chain.state = State::after(Some(u.chain.state.clone()), &entry)
+        .ok()
+        .unwrap();
     let stay = [app(&u.desktop, "Desktop")];
+    assert_eq!(u.chain.devices(), stay);
+    assert!(u.chain.add(&u.desktop, app(&u.phone, "Phone")).is_ok());
     u.chain.repair(&u.recovery, &stay, NOTHING).unwrap();
     assert_eq!(u.chain.devices(), stay);
-    let entry = u.chain.add(&u.desktop, app(&u.phone, "Phone")).unwrap();
-    assert!(after(&u.chain, &entry).is_ok());
 }
 
 #[test]
@@ -634,9 +630,6 @@ fn the_largest_list_fits_and_a_larger_one_is_refused() {
     let by = By::Device(stranger.id());
     let entries = forge(&u.chain, by, change, &[&stranger.0]);
     refused(&u.chain, &entries, Error::Malformed);
-    u.chain.state.length = MAX_ENTRIES as u64;
-    let full = u.chain.repair(&u.recovery, &stay[..1], NOTHING);
-    assert_eq!(full.err(), Some(Error::Full));
 }
 
 #[test]
@@ -761,18 +754,13 @@ fn a_list_key_sealed_for_another_place_is_not_used() {
 }
 
 #[test]
-fn changes_are_counted_until_the_recovery_key_is_used() {
+fn entries_are_numbered() {
     let mut u = user();
-    assert_eq!(u.chain.state.changes, 2);
     assert_eq!(u.chain.state.length, 2);
     push(&mut u.chain, |c| {
         c.remove(&u.desktop, &[u.phone.id()], NOTHING)
     });
-    assert_eq!(u.chain.state.changes, 3);
-    push(&mut u.chain, |c| {
-        c.replace_recovery(&u.recovery, NOTHING).map(|(e, _)| e)
-    });
-    assert_eq!(u.chain.state.changes, 0);
+    assert_eq!(u.chain.state.length, 3);
 }
 
 #[test]

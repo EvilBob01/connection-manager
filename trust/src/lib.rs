@@ -28,9 +28,6 @@ pub enum Error {
     NotAllowed,
     /// Does not follow the entry before it, or belongs to another account.
     WrongPlace,
-    /// Too many changes. An entry signed by the recovery key makes room for
-    /// more, until the whole chain is full and only a new one helps.
-    Full,
     /// Follows, but makes no sense: adds a device twice, removes one that is
     /// not there, or leaves nobody.
     Invalid,
@@ -54,7 +51,6 @@ impl std::fmt::Display for Error {
             Error::Signature => "a signature is wrong",
             Error::NotAllowed => "this device or key may not do that",
             Error::WrongPlace => "the entry does not fit the list of devices",
-            Error::Full => "too many changes to the list of devices, use the recovery key",
             Error::Invalid => "the change to the list of devices is not possible",
             Error::Branch => "the hub shows another list of devices than before",
             Error::Encryption => "the data cannot be decrypted",

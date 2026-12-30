@@ -6,8 +6,9 @@
 //! is, except [`Chain::repair`]. The entry counts once the hub has taken it: then pass the hub's chain
 //! to [`Chain::update`]. If somebody else was faster, update and try again.
 //!
-//! Checking takes time and memory in proportion to the size of the chain, so
-//! whoever receives one has to limit its size before passing it in.
+//! The number of entries has no limit, on purpose: a full chain would keep the
+//! user from removing a stolen device. Checking takes time and memory in
+//! proportion to the length.
 
 use std::collections::BTreeSet;
 
@@ -25,12 +26,7 @@ pub type Account = [u8; 32];
 // Far above what a person needs; they keep a hostile hub from using up the
 // memory of a phone.
 const MAX_DEVICES: usize = 100;
-const MAX_ENTRIES: usize = 10_000;
 const MAX_ENTRY: usize = 32 * 1024;
-/// Since the last entry signed by the recovery key. A thief with a trusted
-/// device could otherwise fill the chain, so that neither a removal nor a
-/// repair fits in any more.
-const MAX_CHANGES: usize = 1_000;
 
 /// An entry as stored and sent.
 #[derive(Serialize, Deserialize)]
@@ -140,8 +136,6 @@ struct State {
     devices: Vec<Device>,
     recovery: RecoveryPublic,
     repairs: u64,
-    /// Since the last entry signed by the recovery key.
-    changes: usize,
     /// The last one is current.
     keys: Vec<KeyInfo>,
 }
@@ -213,18 +207,10 @@ impl State {
                 devices: Vec::new(),
                 recovery: recovery.clone(),
                 repairs: 0,
-                changes: 0,
                 keys: Vec::new(),
             },
             (None, _) => return Err(Error::WrongPlace),
         };
-        state.changes = match body.by {
-            By::Device(_) => state.changes + 1,
-            By::Recovery => 0,
-        };
-        if state.changes > MAX_CHANGES || state.length >= MAX_ENTRIES as u64 {
-            return Err(Error::Full);
-        }
         state.apply(&body)?;
         state.length += 1;
         state.last = entry_hash(&signed.body);
@@ -453,9 +439,6 @@ impl Chain {
     /// Compare with the chain that the other side shows, and take over what
     /// may be taken over. On an error nothing has changed.
     pub fn update(&mut self, offered: &[Vec<u8>]) -> Result<Update> {
-        if offered.len() > MAX_ENTRIES {
-            return Err(Error::Malformed);
-        }
         let mut same = 0;
         for (bytes, known) in offered.iter().zip(&self.hashes) {
             let signed: Signed = decode(bytes)?;
