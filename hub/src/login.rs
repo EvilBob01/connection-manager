@@ -412,8 +412,9 @@ impl Hub {
         self.step(|tx| {
             access(tx, device, now)?;
             let account = known(tx, device)?;
-            let sql = "SELECT code_at + ? > ? FROM devices WHERE id = ?";
-            let soon: bool = tx.query_row(sql, params![FIRST_CODES, now, device], |r| r.get(0))?;
+            let sql = "SELECT MAX(used) + ? > ? FROM invitations WHERE used_by = ?";
+            let soon: bool =
+                tx.query_row(sql, params![FIRST_CODES, now, account.id], |r| r.get(0))?;
             if account.first_device != Some(*device) || !soon {
                 return Err(Error::NotAllowed);
             }

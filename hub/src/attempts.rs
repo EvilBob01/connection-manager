@@ -70,10 +70,10 @@ impl Attempts {
         if self.0.len() >= REMEMBERED {
             self.0
                 .retain(|k, c| c.waiting > 0 || !matches!(k, Key::Name(_)));
-        }
-        if self.0.len() >= REMEMBERED / 2 {
-            self.0
-                .retain(|k, c| c.waiting > 0 || matches!(k, Key::Device(_)));
+            if self.0.len() >= REMEMBERED / 2 {
+                self.0
+                    .retain(|k, c| c.waiting > 0 || matches!(k, Key::Device(_)));
+            }
         }
     }
 }
@@ -253,9 +253,21 @@ mod tests {
                 .0
                 .insert(Key::Name(i.to_string()), Count::default());
         }
+        // More than half stays, also an address: there is room again.
+        for i in 0..REMEMBERED / 2 {
+            let fresh = Count {
+                last: DAY,
+                ..Default::default()
+            };
+            attempts.0.insert(Key::Name(i.to_string()), fresh);
+        }
+        let address = Key::Address(IpAddr::V4(1.into()));
+        attempts.begin(address.clone(), LONGEST, 1);
+        attempts.0.get_mut(&address).unwrap().waiting = 0;
         attempts.make_room(DAY + 1);
-        assert_eq!(attempts.0.len(), 1);
+        assert_eq!(attempts.0.len(), REMEMBERED / 2 + 2);
         assert!(attempts.0.contains_key(&Key::Device([2; 32])));
+        assert!(attempts.0.contains_key(&address));
     }
 
     #[test]

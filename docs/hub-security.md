@@ -258,7 +258,7 @@ time inside an entry can be false.
 - **Password and code are both needed again** to change the password or the code, to make backup codes, and to log in on
   a new device. A device's key alone is not enough.
 - **An administrator needs them too for whatever gives somebody access:** an invitation, a reset, making somebody an
-  administrator. Otherwise a thief with an administrator's unlocked device could invite themselves as an administrator,
+  administrator, enabling an account, and the number of days after which a code is needed. Otherwise a thief with an administrator's unlocked device could invite themselves as an administrator,
   and then reset the others. Disabling an account, removing a device or an administrator and cancelling an invitation
   need only the device, because they may have to be quick.
 - **After the number of days set by the administrator,** a device must enter a code again before it can use the hub.

@@ -58,6 +58,16 @@ fn set_admin(tx: &Transaction, by: i64, account: &Account, on: bool, now: Time) 
     tell(tx, account.id, now, event, &name_of(tx, by)?)
 }
 
+fn set_disabled(tx: &Transaction, by: i64, account: &Account, on: bool, now: Time) -> Result<()> {
+    if account.disabled == on {
+        return Ok(());
+    }
+    let sql = "UPDATE accounts SET disabled = ? WHERE id = ?";
+    tx.execute(sql, params![on, account.id])?;
+    let event = if on { Event::Disabled } else { Event::Enabled };
+    tell(tx, account.id, now, event, &name_of(tx, by)?)
+}
+
 fn named(tx: &Transaction, name: &str) -> Result<Account> {
     by_name(tx, &account_name(name)?)?.ok_or(Error::Unknown)
 }
@@ -205,22 +215,21 @@ impl Hub {
         })
     }
 
-    /// A disabled account is as if it were not there, until it is enabled.
-    pub fn set_disabled(&self, device: &DeviceId, name: &str, on: bool, now: Time) -> Result<()> {
+    /// The account is then as if it were not there, until it is enabled.
+    pub fn disable(&self, device: &DeviceId, name: &str, now: Time) -> Result<()> {
         self.step(|tx| {
             let me = admin(tx, device, now)?;
             let account = named(tx, name)?;
-            if account.disabled == on {
-                return Ok(());
-            }
-            if on {
-                check_not_last(tx, account.id)?;
-                cancel_from(tx, account.id)?;
-            }
-            let sql = "UPDATE accounts SET disabled = ? WHERE id = ?";
-            tx.execute(sql, params![on, account.id])?;
-            let event = if on { Event::Disabled } else { Event::Enabled };
-            tell(tx, account.id, now, event, &name_of(tx, me)?)
+            check_not_last(tx, account.id)?;
+            cancel_from(tx, account.id)?;
+            set_disabled(tx, me, &account, true, now)
+        })
+    }
+
+    pub fn enable(&self, proof: Proof, name: &str, now: Time) -> Result<()> {
+        self.proven(proof, now, |tx, me| {
+            check_admin(me)?;
+            set_disabled(tx, me.id, &named(tx, name)?, false, now)
         })
     }
 
@@ -234,9 +243,9 @@ impl Hub {
     }
 
     /// After how many days each device must enter a code again; 0 is never.
-    pub fn set_code_days(&self, device: &DeviceId, days: u16, now: Time) -> Result<()> {
-        self.step(|tx| {
-            admin(tx, device, now)?;
+    pub fn set_code_days(&self, proof: Proof, days: u16, now: Time) -> Result<()> {
+        self.proven(proof, now, |tx, me| {
+            check_admin(me)?;
             tx.execute("UPDATE hub SET code_days = ?", [days])?;
             Ok(())
         })
