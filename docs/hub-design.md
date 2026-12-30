@@ -263,19 +263,35 @@ opens connections to other systems. Private sessions are close to what it does. 
 only one shared token, and it allows only listed destinations.
 
 **Connection.** One connection from a device to a hub carries the login, the sync and any number of sessions. The candidate is the
-Rust library [iroh](https://github.com/n0-computer/iroh) (MIT or Apache-2.0). According to its documentation, read on
-2026-12-29 and not tried yet:
+Rust library [iroh](https://github.com/n0-computer/iroh) (MIT or Apache-2.0). Its documentation says, and
+a trial on simulated networks confirmed (2026-12-29, except where noted):
 
 - it connects by public key over QUIC, punches holes, and moves from a relay to a direct path when it finds one;
 - its relay can be run by ourselves, cannot read the traffic, and is reached by WebSocket on TCP port 443, so it also
   works where UDP is blocked;
-- it runs on Android, and in browsers through a relay only.
+- it runs on Android, and in browsers through a relay only (not tried).
 
 The hub would contain that relay and so be the broker. By default iroh uses public servers of its makers for relays
-and for finding addresses. **These must be turned off:** nothing may go to anyone else's server. Try it before
-anything is built on it, with a phone on a mobile network and a computer behind a home router. If it does not fit, the
-way back is WebSocket over TLS, as in `relay/`, which has no direct paths through NAT. The trial must also show whether
-its relay works with a certificate the hub made itself, and on the one port the hub uses.
+and for finding addresses. **These must be turned off:** nothing may go to anyone else's server. It still has to be
+tried on real networks, with a phone on a mobile network and a computer behind a home router, before anything is built
+on it. If it does not fit, the way back is WebSocket over TLS, as in `relay/`, which has no direct paths through NAT.
+
+What the trial with iroh 1.7.0 showed (branch `iroh-test`, two devices behind simulated home routers and a relay of our
+own):
+
+| Case | Result |
+|---|---|
+| The relay uses a certificate it made itself | Works; the app is given that certificate as the only one it accepts |
+| Device to hub, TCP and UDP on one port number | Direct |
+| Device to device, the hub has one port | Through the relay only |
+| The same, and the hub tells each device its public address | Direct |
+| Device to device, the hub has a second UDP port for iroh's own address discovery | Direct |
+| A router that uses a new port for each destination, or UDP blocked | Through the relay |
+| One device changes to another network | Stays connected and direct, silent for 1 to 2 seconds |
+
+So **one port is enough:** the app asks the hub over their direct connection which address it comes from, and gives that
+to iroh (`add_external_addr`). It has to ask again when the network changes. The trial asked every two seconds, which may
+cost a phone too much battery. Before a hub answers, the device must have proved that it belongs to an account.
 
 **Private sessions.** The hub opens a TCP connection and copies bytes. The desktop app runs the system's `ssh`,
 `sftp`, `mstsc` and so on, which need a way to the hub: a small helper as `ProxyCommand` for the SSH family, and a
