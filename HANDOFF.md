@@ -36,7 +36,7 @@ In this order:
    *Releases* there has begun: the shared library is in `core/`. Still to do in it: the trial of iroh
    on real networks (needs the owner's devices). On simulated ones it did what the hub needs: see *How it could work*
    there; the program is on the branch `iroh-test`. The part of step 2 that does not need the network has begun too:
-   keys, trusted devices and the encrypted list, in `trust/`, a draft pull request from the branch `hub-trust`. The trial with old switches is done; the branch `switch-test` has its program. The design of keys and logins is approved:
+   keys, trusted devices and the encrypted list, in `trust/`, used by nothing yet. Next that needs no network: accounts, invitations and login on the hub. The trial with old switches is done; the branch `switch-test` has its program. The design of keys and logins is approved:
    [docs/hub-security.md](docs/hub-security.md).
 2. The tmux trial in [docs/hub-setup.md](docs/hub-setup.md). The VM exists since 2026-12-24 and tmux on it survives
    a logout. Still to do: the owner's firewall rules and VPN, then the trial from the desktop and the phone, which
@@ -75,6 +75,7 @@ versions; MobaXterm import of other shells and serial settings, which needs a sa
   neither hub nor app upgrades without a person agreeing; file transfers that go on without the device come later.
 - Hub, 2026-12-29: the saved list opens only in browsers the user trusts, with a warning; removing a device needs no
   password.
+- Hub, 2026-12-30: the number of changes to the list of trusted devices has no limit, not even a daily one.
 - Hub, 2026-12-29: the first release is the complete hub on a server; apps as hubs come in the second release.
 
 ## Rules
