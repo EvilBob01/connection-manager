@@ -1,19 +1,22 @@
-//! The hub: who may use it. Accounts by invitation, logins with password and
-//! code, known devices, and what an administrator can do.
+//! The hub: who may use it, and what it keeps for them. Accounts by
+//! invitation, logins with password and code, known devices, what an
+//! administrator can do, and the lists of trusted devices and of sessions.
 //! The design and its reasons are in docs/hub-security.md.
 //!
 //! Nothing here opens a connection. **A [`DeviceId`] passed in must have been
-//! proven by the connection it came over.** Checking passwords takes a while,
-//! so call [`Hub::login`], [`Hub::accept`] and whatever takes a [`Proof`]
-//! where blocking is allowed, and limit how many wait there. Every function takes the time, in seconds since 1970.
+//! proven by the connection it came over.** Checking passwords and
+//! chains takes a while, so call [`Hub::login`], [`Hub::accept`],
+//! [`Hub::start_list`], [`Hub::push`] and whatever takes a [`Proof`] where blocking is allowed, and limit how many wait there. Every function takes the time, in seconds since 1970.
 
 mod admin;
 mod attempts;
+mod lists;
 mod login;
 mod secrets;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -24,6 +27,7 @@ use rusqlite::{Connection, OptionalExtension as _, Transaction, TransactionBehav
 
 pub use admin::{AccountInfo, InvitationInfo};
 pub use attempts::Turn;
+pub use lists::{ListInfo, Push, Put};
 pub use login::{Access, Change, DeviceInfo, Event, Invitation, NewLogin, Notice, Proof};
 use secrets::Password;
 
@@ -42,7 +46,8 @@ pub enum Error {
     CodeNeeded,
     /// Before the turn.
     TooEarly,
-    /// Too many logins wait already for this address or device.
+    /// Too many logins wait already for this address or device, or this device
+    /// is already changing the list.
     Busy,
     NotAllowed,
     /// Somebody has this name.
@@ -55,6 +60,12 @@ pub enum Error {
     WrongCode,
     /// Nobody could administrate the hub any more.
     LastAdmin,
+    /// Somebody else has changed the list, or its key. Get it and try again.
+    Changed,
+    /// Another device is just being removed. Try again in a minute.
+    Held,
+    /// What the device sent for one of the lists is not right.
+    List(connection_manager_trust::Error),
     /// The folder was written by a newer version.
     Newer,
     Storage(rusqlite::Error),
@@ -67,13 +78,16 @@ impl std::fmt::Display for Error {
             Error::Unknown => "not known here",
             Error::CodeNeeded => "a new code is needed",
             Error::TooEarly => "too early, wait for the turn",
-            Error::Busy => "too many logins at once, try again later",
+            Error::Busy => "too much at once, try again later",
             Error::NotAllowed => "not allowed",
             Error::NameTaken => "this name is taken",
             Error::BadName => "this name cannot be used",
             Error::BadPassword => "the password needs at least 12 characters",
             Error::WrongCode => "the code does not fit",
             Error::LastAdmin => "the hub needs an administrator",
+            Error::Changed => "the list has changed in the meantime",
+            Error::Held => "a device is being removed, try again in a minute",
+            Error::List(e) => return write!(f, "the list: {e}"),
             Error::Newer => "the hub's folder belongs to a newer version",
             Error::Storage(e) => return write!(f, "the hub's storage: {e}"),
         })
@@ -85,6 +99,12 @@ impl std::error::Error for Error {}
 impl From<rusqlite::Error> for Error {
     fn from(e: rusqlite::Error) -> Self {
         Error::Storage(e)
+    }
+}
+
+impl From<connection_manager_trust::Error> for Error {
+    fn from(e: connection_manager_trust::Error) -> Self {
+        Error::List(e)
     }
 }
 
@@ -149,6 +169,48 @@ CREATE TABLE notices (
     about TEXT NOT NULL
 ) STRICT;
 CREATE INDEX notices_account ON notices (account, id);
+CREATE TABLE lists (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account INTEGER NOT NULL REFERENCES accounts,
+    -- The random identifier the user's devices gave it.
+    list BLOB NOT NULL,
+    current INTEGER NOT NULL,
+    -- Of the chain: how long, its last entry, the current list key.
+    length INTEGER NOT NULL,
+    last BLOB NOT NULL,
+    key BLOB NOT NULL,
+    overview BLOB,
+    revision INTEGER NOT NULL DEFAULT 0,
+    -- Removes another device just now.
+    holder BLOB,
+    held_until INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (account, list)
+) STRICT;
+CREATE UNIQUE INDEX lists_current ON lists (account) WHERE current;
+CREATE TABLE chain (
+    list INTEGER NOT NULL REFERENCES lists,
+    number INTEGER NOT NULL,
+    entry BLOB NOT NULL,
+    PRIMARY KEY (list, number)
+) STRICT;
+-- What the chain says, to look it up quickly.
+CREATE TABLE trusted (
+    list INTEGER NOT NULL REFERENCES lists,
+    device BLOB NOT NULL,
+    app INTEGER NOT NULL,
+    PRIMARY KEY (list, device)
+) STRICT;
+CREATE TABLE items (
+    list INTEGER NOT NULL REFERENCES lists,
+    id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    -- Of the item, to compare them without reading it.
+    count INTEGER NOT NULL,
+    hash BLOB NOT NULL,
+    item BLOB NOT NULL,
+    PRIMARY KEY (list, id)
+) STRICT;
+CREATE UNIQUE INDEX items_revision ON items (list, revision);
 ";
 
 pub struct Hub {
@@ -159,10 +221,12 @@ pub struct Hub {
     /// them waiting.
     strangers: [Mutex<()>; 4],
     known: [Mutex<()>; 2],
+    /// The devices for which a chain is being checked.
+    checking: Mutex<BTreeSet<DeviceId>>,
     next: AtomicUsize,
     /// Checked when there is no such account, to take the same time.
     nobody: Password,
-    /// Happens between checking a password and what follows from it.
+    /// Happens between checking a password or chain and what follows from it.
     #[cfg(test)]
     meanwhile: Mutex<Option<Meanwhile>>,
 }
@@ -202,6 +266,7 @@ impl Hub {
             attempts: Default::default(),
             strangers: Default::default(),
             known: Default::default(),
+            checking: Default::default(),
             next: AtomicUsize::new(0),
             nobody: Password::new(&"x".repeat(12))?,
             #[cfg(test)]
@@ -227,11 +292,14 @@ impl Hub {
             work()
         };
         #[cfg(test)]
-        {
-            let meanwhile = lock(&self.meanwhile).take();
-            meanwhile.into_iter().for_each(|f| f(self));
-        }
+        self.do_meanwhile();
         result
+    }
+
+    #[cfg(test)]
+    fn do_meanwhile(&self) {
+        let meanwhile = lock(&self.meanwhile).take();
+        meanwhile.into_iter().for_each(|f| f(self));
     }
 }
 

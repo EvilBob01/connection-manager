@@ -1,7 +1,10 @@
 //! Attacks, and mistakes, on accounts and logins.
 
+mod lists;
+
 use std::net::IpAddr;
 
+use connection_manager_trust::Hash;
 use connection_manager_trust::keys::{DeviceId, DeviceKeys};
 use tempfile::TempDir;
 

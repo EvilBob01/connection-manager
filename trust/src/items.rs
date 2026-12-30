@@ -121,8 +121,23 @@ impl SealedItem {
         )
     }
 
-    fn hash(&self) -> Hash {
+    /// Names this version of the entry.
+    pub fn hash(&self) -> Hash {
         hash("saved list sealed entry 1", &[&encode(self)])
+    }
+
+    /// No entry is larger than this as bytes.
+    pub const MAX: usize = MAX_CONTENT + 1024;
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        encode(self)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        if bytes.len() > Self::MAX {
+            return Err(Error::Malformed);
+        }
+        decode(bytes)
     }
 }
 
@@ -182,6 +197,14 @@ impl Overview {
 
     pub fn hash(&self) -> Hash {
         hash("saved list overview 1", &[&encode(self)])
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        encode(self)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        decode(bytes)
     }
 
     /// For each entry its identifier and change count, to compare with what

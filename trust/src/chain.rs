@@ -404,6 +404,12 @@ impl Chain {
         Ok(chain)
     }
 
+    /// The first chain that a hub sees of an account. It proves only that
+    /// whoever made it had all the keys in it.
+    pub fn check_new(entries: &[Vec<u8>]) -> Result<Self> {
+        Self::follow(None, entries)
+    }
+
     /// The first chain of a new device whose user typed the recovery key.
     /// The next step is [`Chain::repair`]. Not in a browser.
     pub fn check_with_recovery(
@@ -509,6 +515,29 @@ impl Chain {
 
     pub fn recovery(&self) -> &RecoveryPublic {
         &self.state.recovery
+    }
+
+    /// Whether this entry is a repair.
+    pub fn is_repair(&self, number: usize) -> bool {
+        matches!(self.change(number), Some(Change::Repair { .. }))
+    }
+
+    /// The devices that the entries from this one on have added, also if they
+    /// were removed again.
+    pub fn added_since(&self, number: usize) -> Vec<DeviceId> {
+        let changes = (number..self.entries.len()).filter_map(|n| self.change(n));
+        let added = changes.flat_map(|change| match change {
+            Change::Start { device, .. } | Change::Add { device, .. } => vec![device],
+            Change::Repair { devices, .. } => devices,
+            Change::Remove { .. } | Change::ReplaceRecovery { .. } => Vec::new(),
+        });
+        added.map(|d| d.id).collect()
+    }
+
+    fn change(&self, number: usize) -> Option<Change> {
+        let signed: Signed = decode(self.entries.get(number)?).ok()?;
+        let body: Body = decode(&signed.body).ok()?;
+        Some(body.change)
     }
 
     /// `ListKey::id` of the current list key.
