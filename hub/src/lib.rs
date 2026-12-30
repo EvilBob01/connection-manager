@@ -1,0 +1,272 @@
+//! The hub: who may use it. Accounts by invitation, logins with password and
+//! code, known devices, and what an administrator can do.
+//! The design and its reasons are in docs/hub-security.md.
+//!
+//! Nothing here opens a connection. **A [`DeviceId`] passed in must have been
+//! proven by the connection it came over.** Checking passwords takes a while,
+//! so call [`Hub::login`], [`Hub::accept`] and [`Hub::change`] where blocking
+//! is allowed. Every function takes the time, in seconds since 1970.
+
+mod admin;
+mod attempts;
+mod login;
+mod secrets;
+#[cfg(test)]
+mod tests;
+
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use connection_manager_trust::keys::DeviceId;
+use rusqlite::{Connection, OptionalExtension as _, Transaction, TransactionBehavior, params};
+
+pub use admin::{AccountInfo, InvitationInfo};
+pub use attempts::Turn;
+pub use login::{Access, Change, DeviceInfo, Event, Invitation, NewLogin, Notice};
+use secrets::Password;
+
+/// Seconds since 1970.
+pub type Time = i64;
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Debug)]
+pub enum Error {
+    /// The login failed. Deliberately without the reason.
+    Refused,
+    /// This device, invitation or account is not known, or no longer. The
+    /// connection must not tell a removed device more than an unknown one.
+    Unknown,
+    /// The device is known, but has to enter a code again.
+    CodeNeeded,
+    /// Before the turn.
+    TooEarly,
+    /// Too many logins wait already for this address or device.
+    Busy,
+    NotAllowed,
+    /// Somebody has this name.
+    NameTaken,
+    /// An account or device cannot be called that.
+    BadName,
+    /// Shorter than 12 characters, or absurdly long.
+    BadPassword,
+    /// The code does not fit the new authenticator.
+    WrongCode,
+    /// Nobody could administrate the hub any more.
+    LastAdmin,
+    /// The folder was written by a newer version.
+    Newer,
+    Storage(rusqlite::Error),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Error::Refused => "the name, password or code is wrong",
+            Error::Unknown => "not known here",
+            Error::CodeNeeded => "a new code is needed",
+            Error::TooEarly => "too early, wait for the turn",
+            Error::Busy => "too many logins at once, try again later",
+            Error::NotAllowed => "not allowed",
+            Error::NameTaken => "this name is taken",
+            Error::BadName => "this name cannot be used",
+            Error::BadPassword => "the password needs at least 12 characters",
+            Error::WrongCode => "the code does not fit",
+            Error::LastAdmin => "the hub needs an administrator",
+            Error::Newer => "the hub's folder belongs to a newer version",
+            Error::Storage(e) => return write!(f, "the hub's storage: {e}"),
+        })
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<rusqlite::Error> for Error {
+    fn from(e: rusqlite::Error) -> Self {
+        Error::Storage(e)
+    }
+}
+
+const VERSION: i64 = 1;
+const TABLES: &str = "
+CREATE TABLE hub (
+    one INTEGER PRIMARY KEY CHECK (one = 1),
+    -- After how many days a device must enter a code again; 0 is never.
+    code_days INTEGER NOT NULL,
+    refused INTEGER NOT NULL
+) STRICT;
+INSERT INTO hub VALUES (1, 0, 0);
+CREATE TABLE accounts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    password BLOB NOT NULL,
+    code_secret BLOB NOT NULL,
+    -- The last code used; it and older ones are not taken again.
+    code_step INTEGER NOT NULL,
+    admin INTEGER NOT NULL,
+    disabled INTEGER NOT NULL DEFAULT 0,
+    -- Wrong codes from unknown devices, after the right password.
+    wrong INTEGER NOT NULL DEFAULT 0,
+    locked INTEGER NOT NULL DEFAULT 0,
+    -- May fetch the first backup codes without password and code.
+    first_device BLOB
+) STRICT;
+CREATE TABLE devices (
+    id BLOB PRIMARY KEY,
+    account INTEGER NOT NULL REFERENCES accounts,
+    name TEXT NOT NULL,
+    added INTEGER NOT NULL,
+    code_at INTEGER NOT NULL,
+    wrong INTEGER NOT NULL DEFAULT 0,
+    locked INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE INDEX devices_account ON devices (account);
+CREATE TABLE backup_codes (
+    account INTEGER NOT NULL REFERENCES accounts,
+    hash BLOB NOT NULL,
+    PRIMARY KEY (account, hash)
+) STRICT;
+CREATE TABLE invitations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    secret BLOB NOT NULL UNIQUE,
+    -- NULL: made on the hub's own machine.
+    inviter INTEGER REFERENCES accounts,
+    -- NULL: for a new account. Otherwise a reset of this one.
+    account INTEGER REFERENCES accounts,
+    admin INTEGER NOT NULL,
+    keep_devices INTEGER NOT NULL,
+    expires INTEGER NOT NULL,
+    cancelled INTEGER NOT NULL DEFAULT 0,
+    used INTEGER,
+    used_by INTEGER REFERENCES accounts
+) STRICT;
+CREATE TABLE notices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account INTEGER NOT NULL REFERENCES accounts,
+    at INTEGER NOT NULL,
+    event TEXT NOT NULL,
+    about TEXT NOT NULL
+) STRICT;
+CREATE INDEX notices_account ON notices (account, id);
+";
+
+pub struct Hub {
+    db: Mutex<Connection>,
+    attempts: Arc<Mutex<attempts::Attempts>>,
+    /// Each password check holds one, so that guessing cannot use up the
+    /// memory. Known devices have their own, so that strangers do not keep
+    /// them waiting.
+    strangers: [Mutex<()>; 4],
+    known: [Mutex<()>; 2],
+    next: AtomicUsize,
+    /// Checked when there is no such account, to take the same time.
+    nobody: Password,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    // Nothing is left half done by a panic: a transaction is rolled back.
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Hub {
+    /// Opens the hub's folder, or makes it.
+    pub fn open(folder: &Path) -> Result<Self> {
+        let file = folder.join("hub.db");
+        create_private(folder, &file)
+            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+        let mut db = Connection::open(&file)?;
+        db.busy_timeout(Duration::from_secs(10))?;
+        db.pragma_update(None, "journal_mode", "WAL")?;
+        db.pragma_update(None, "synchronous", "FULL")?;
+        db.pragma_update(None, "foreign_keys", true)?;
+        db.pragma_update(None, "secure_delete", true)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        match tx.pragma_query_value(None, "user_version", |r| r.get(0))? {
+            0 => {
+                tx.execute_batch(TABLES)?;
+                tx.pragma_update(None, "user_version", VERSION)?;
+            }
+            VERSION => {}
+            _ => return Err(Error::Newer),
+        }
+        tx.commit()?;
+        Ok(Self {
+            db: Mutex::new(db),
+            attempts: Default::default(),
+            strangers: Default::default(),
+            known: Default::default(),
+            next: AtomicUsize::new(0),
+            nobody: Password::new(&"x".repeat(12))?,
+        })
+    }
+
+    /// All in one step, or on an error nothing. Two at once wait for each
+    /// other, also in two programs.
+    fn step<T>(&self, work: impl FnOnce(&Transaction) -> Result<T>) -> Result<T> {
+        let mut db = lock(&self.db);
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let result = work(&tx)?;
+        tx.commit()?;
+        Ok(result)
+    }
+
+    /// One of a few places to work with a password.
+    fn place<'a>(&self, places: &'a [Mutex<()>]) -> MutexGuard<'a, ()> {
+        lock(&places[self.next.fetch_add(1, Ordering::Relaxed) % places.len()])
+    }
+}
+
+/// Only the hub's own user may read it. SQLite gives its other files the
+/// rights of the first. On Windows the folder's rights count; the installer
+/// sets them.
+fn create_private(folder: &Path, file: &Path) -> std::io::Result<()> {
+    let (mut dir, mut open) = (std::fs::DirBuilder::new(), std::fs::OpenOptions::new());
+    dir.recursive(true);
+    open.append(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+        dir.mode(0o700);
+        open.mode(0o600);
+    }
+    dir.create(folder)?;
+    open.open(file)?;
+    Ok(())
+}
+
+/// Names are compared without case, and simple enough not to look alike.
+fn account_name(name: &str) -> Result<String> {
+    let ok = |b: u8| b.is_ascii_alphanumeric() || b"._-@".contains(&b);
+    if name.is_empty() || name.len() > 64 || !name.bytes().all(ok) {
+        return Err(Error::BadName);
+    }
+    Ok(name.to_ascii_lowercase())
+}
+
+fn device_name(name: &str) -> Result<()> {
+    connection_manager_trust::keys::check_name(name).map_err(|_| Error::BadName)
+}
+
+/// Tells all devices of the account.
+fn tell(tx: &Transaction, account: i64, now: Time, event: Event, about: &str) -> Result<()> {
+    tx.execute(
+        "INSERT INTO notices (account, at, event, about) VALUES (?, ?, ?, ?)",
+        params![account, now, format!("{event:?}"), about],
+    )?;
+    Ok(())
+}
+
+/// Invitations somebody made must not outlast their power to make them.
+fn cancel_from(tx: &Transaction, inviter: i64) -> Result<()> {
+    tx.execute(
+        "UPDATE invitations SET cancelled = 1 WHERE inviter = ? AND used IS NULL",
+        [inviter],
+    )?;
+    Ok(())
+}
+
+fn device_account(tx: &Transaction, device: &DeviceId) -> Result<Option<i64>> {
+    let sql = "SELECT account FROM devices WHERE id = ?";
+    Ok(tx.query_row(sql, [device], |r| r.get(0)).optional()?)
+}

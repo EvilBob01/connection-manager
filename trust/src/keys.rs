@@ -40,16 +40,17 @@ pub struct Device {
 
 impl Device {
     pub(crate) fn check(&self) -> Result<()> {
-        // Shown to the user when they decide about it.
-        let name_ok = !self.name.trim().is_empty()
-            && self.name.len() <= 64
-            && !self.name.chars().any(is_misleading);
-        if name_ok {
-            check_public(&self.id, &self.receive)
-        } else {
-            Err(Error::Malformed)
-        }
+        check_name(&self.name)?;
+        check_public(&self.id, &self.receive)
     }
+}
+
+/// The name of a device is shown to the user when they decide about it.
+pub fn check_name(name: &str) -> Result<()> {
+    if name.trim().is_empty() || name.len() > 64 || name.chars().any(is_misleading) {
+        return Err(Error::Malformed);
+    }
+    Ok(())
 }
 
 /// Invisible characters, and those that turn text around.
