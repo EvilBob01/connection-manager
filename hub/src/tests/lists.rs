@@ -747,6 +747,30 @@ fn a_thief_who_keeps_changing_the_list_does_not_stop_the_recovery_key() {
 }
 
 #[test]
+fn a_thief_who_keeps_saving_does_not_stop_the_recovery_key() {
+    let mut l = lists();
+    let known = l.info().revision;
+    let stay = [l.pc.device("PC", Kind::App)];
+    let items = [l.item("a", 1, "x"), l.item("b", 1, "x")];
+    l.chain
+        .repair(&l.recovery, &stay, Overview::default().hash())
+        .unwrap();
+    assert!(l.put(&l.phone, &items[0], None).unwrap());
+    let push = |revision| Push {
+        list: l.chain.account(),
+        from: 2,
+        entries: &l.chain.entries()[2..],
+        overview: Some(&Overview::default()),
+        revision: Some(revision),
+    };
+    changed(l.hub().push(&l.pc.id(), &push(known), NOW));
+    held(l.put(&l.phone, &items[1], None));
+    let revision = l.info().revision;
+    l.hub().push(&l.pc.id(), &push(revision), NOW).unwrap();
+    assert!(!l.is_on_hub(&l.phone));
+}
+
+#[test]
 fn an_entry_replaces_only_the_version_its_device_knew() {
     let l = lists();
     let one = l.item("a", 1, "one");

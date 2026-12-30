@@ -465,7 +465,9 @@ impl Hub {
                 return Err(Error::Unknown);
             }
             let list = list(tx, account, push.list)?;
-            if list.info.last != *old.last() {
+            let changes = matches!(update, Update::Extended | Update::Repaired);
+            let other_items = push.revision.is_some_and(|r| r != list.info.revision);
+            if list.info.last != *old.last() || changes && other_items {
                 // A thief who keeps changing the list must not get in the way
                 // of the recovery key: the next attempt will fit.
                 if pushed.repair {
@@ -473,10 +475,7 @@ impl Hub {
                 }
                 return Ok(None);
             }
-            if let Update::Extended | Update::Repaired = update {
-                if push.revision.is_some_and(|r| r != list.info.revision) {
-                    return Err(Error::Changed);
-                }
+            if changes {
                 pushed.store(tx, account, &list, device, now)?;
             }
             if new.key_id() != old.key_id() || overview.is_some() {

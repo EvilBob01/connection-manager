@@ -78,7 +78,7 @@ impl std::fmt::Display for Error {
             Error::Unknown => "not known here",
             Error::CodeNeeded => "a new code is needed",
             Error::TooEarly => "too early, wait for the turn",
-            Error::Busy => "too many logins at once, try again later",
+            Error::Busy => "too much at once, try again later",
             Error::NotAllowed => "not allowed",
             Error::NameTaken => "this name is taken",
             Error::BadName => "this name cannot be used",
