@@ -1,6 +1,7 @@
 # Design: keys and logins of the hub
 
-Status: **approved by the owner on 2026-12-29, nothing built yet.** It works out how the decisions in
+Status: **approved by the owner on 2026-12-29.** Two libraries exist and nothing uses them yet: `trust/` (keys, list of
+devices, approval, encryption of the list) and `hub/` (accounts and logins). This document works out how the decisions in
 [hub-design.md](hub-design.md) about logins, devices and encrypted sync are to be built. It covers the first release: hubs on servers, not apps as hubs. A separate review looked for ways to
 break it, in three rounds; what it found is worked in here.
 
@@ -21,7 +22,7 @@ The decisions of the owner are at the end.
 | Somebody on the network path, or a broker | See addresses, times and amounts; interrupt | Read, change or repeat anything |
 | Another user of the hub | Use their own account, reach the hub's network | See or touch another user's sessions, list or devices |
 | A thief with a locked device | Copy its files, see names and addresses of sessions (not encrypted on the device today), guess the master password at any speed | Use its keys, if a good master password is set |
-| A thief with an unlocked device | Everything that device can do until it is removed: read and change the list, remove other devices. What it has read or changed remains | Make the recovery key useless; add devices or change the password or code, unless the hub helps |
+| A thief with an unlocked device | Everything that device can do until it is removed: read and change the list, remove other devices; if it is an administrator's, disable accounts. What it has read or changed remains | Make the recovery key useless; add devices or change the password or code, unless the hub helps |
 | The hub's administrator, or somebody who took over the hub | See sessions that keep running, with their logins; log in to accounts; delete or hold back data; lie about what the hub does; pose as an SSH server whose host key is not known yet | Read the saved list, unless the user trusts a browser version that it serves; add a device that can read it; read SSH in private sessions once the host key is known from elsewhere |
 | Such a hub together with a removed or stolen device | Read later changes from any device that has not heard of the removal | Read anything from a device that has |
 | Such a hub, if it also serves the browser version | Read and change the whole list of a user who trusts a browser there | Change the list of devices |
@@ -77,7 +78,8 @@ whoever stole the old one could use it to lead all apps to a hub of their own.
 2. The app connects, shows the hub's name and who invited, and sends the secret.
 3. The user chooses a name and password and sets up the authenticator app. They enter one code to show that it works.
    In one step, the hub then makes the account, registers the device and uses up the invitation.
-4. The app shows ten **backup codes** for the login. Each replaces the authenticator code once.
+4. The app shows ten **backup codes** for the login. Each replaces the authenticator code once. This step needs no
+   password, but only the device that used the invitation can do it, once and within a day.
 5. The app makes the list key and the **recovery key** and shows the latter. The user types part of it back.
 
 If the app stops after step 3, the device logs in with its key and goes on with step 4. Step 5 runs only for an account
@@ -244,20 +246,26 @@ time inside an entry can be false.
 - **Answers:** a wrong name, password or code all get the same answer after the same time.
 - **Wrong passwords** delay the answer to the next attempts: by up to 15 minutes for the same address, and by up to 10
   seconds for the same account from anywhere. They are delayed, not refused, so that a steady attacker cannot keep the
-  user from ever getting a turn. The hub checks only a few passwords at once, so that guessing cannot use up its memory.
+  user from ever getting a turn. One exception: at most ten attempts wait for the same address, so somebody behind the
+  same router can keep a new device out from there, but no known one. The hub checks only a few passwords at once, so that guessing cannot use up its memory.
 - **Wrong codes after the right password** mean that somebody may know the password. After five, that account takes no
   authenticator codes from unknown devices for 15 minutes, then twice as long each time, up to a day. The user's devices
   are told. Backup codes still work, as they are too long to guess. A successful login sets the count back.
 - **Known devices have a count of their own,** for the codes they have to enter now and then. Somebody who keeps
   guessing can therefore delay the login of a new device, but not disturb a known one, and the user can still change the
-  password there.
+  password there. A wrong password on a known device counts there like a wrong code, so that the count does not tell a
+  thief when a password was right. Such a device makes one attempt at a time.
 - **Password and code are both needed again** to change the password or the code, to make backup codes, and to log in on
   a new device. A device's key alone is not enough.
+- **An administrator needs them too for whatever gives somebody access:** an invitation, a reset, making somebody an
+  administrator. Otherwise a thief with an administrator's unlocked device could invite themselves as an administrator,
+  and then reset the others. Disabling an account, removing a device or an administrator and cancelling an invitation
+  need only the device, because they may have to be quick.
 - **After the number of days set by the administrator,** a device must enter a code again before it can use the hub.
 - **Every change is announced** on all the user's devices: a new device, a removal, a new password, a reset. A hub that
   somebody has changed need not do so.
 
-**Reset by an administrator.** They make a one-time invitation for the existing account. The user sets a new password
+**Reset by an administrator.** They make a one-time invitation for the existing account, but not for their own. The user sets a new password
 and code with it; the saved list and the list of devices are left alone. The administrator chooses whether the devices
 stay on the hub, and by default they do. If not, a device can log in again with password and code, open the list, and
 approve others; the page says so. An administrator who resets an account in secret gets into the account, but the
@@ -360,7 +368,9 @@ Each of these must fail safely:
 - a hub asks for an SSH signature for another server or user;
 - user A asks for each thing of user B by its identifier: sessions, entries, devices, log;
 - a permit is used twice, by another hub or for another destination;
-- logins and keys never appear in a log, an error message or a command line.
+- logins and keys never appear in a log, an error message or a command line;
+- a thief with an administrator's device tries to let somebody in;
+- a password, account, device or invitation changes while a password is being checked.
 
 ## Considered
 

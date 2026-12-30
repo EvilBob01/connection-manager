@@ -249,7 +249,9 @@ mod tests {
             attempts.0.get_mut(&Key::Device(key)).unwrap().waiting = 0;
         }
         for i in 2..REMEMBERED {
-            attempts.0.insert(Key::Name(i.to_string()), Count::default());
+            attempts
+                .0
+                .insert(Key::Name(i.to_string()), Count::default());
         }
         attempts.make_room(DAY + 1);
         assert_eq!(attempts.0.len(), 1);

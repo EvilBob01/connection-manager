@@ -979,7 +979,7 @@ fn a_reset_gives_a_new_login() {
             .unwrap();
         assert_eq!(s.hub.access(&s.bob.device, NOW).is_ok(), keep);
         assert!(events(&s.hub, &again, NOW).contains(&Event::Reset));
-        assert_eq!(s.hub.accounts(ann, NOW).unwrap().len(), 2);
+        assert_eq!(s.hub.accounts(&s.ann.device, NOW).unwrap().len(), 2);
         let now = NOW + 60;
         refused(login(&s.hub, HOME, "bob", PASSWORD, &again.code(now), now));
         refused(login(&s.hub, HOME, "bob", OTHER, &s.bob.code(now), now));
@@ -995,7 +995,6 @@ fn a_reset_gives_a_new_login() {
 fn a_known_device_can_accept_the_reset() {
     let s = set();
     for keep in [true, false] {
-        let ann = &s.ann.device;
         let secret = reset(&s.hub, &s.ann, "bob", keep, NOW).unwrap();
         s.bob.accept(&s.hub, &secret, NOW).unwrap();
         assert_eq!(s.hub.devices(&s.bob.device, NOW).unwrap().len(), 1);
