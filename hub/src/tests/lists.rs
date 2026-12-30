@@ -48,7 +48,10 @@ fn lists() -> Lists {
         .chain
         .add(&l.pc, l.phone.device("Phone", Kind::App))
         .unwrap();
-    assert_eq!(l.push(&l.pc, std::slice::from_ref(&entry), None), Ok(Update::Extended));
+    assert_eq!(
+        l.push(&l.pc, std::slice::from_ref(&entry), None),
+        Ok(Update::Extended)
+    );
     l.take(entry);
     l
 }
@@ -435,7 +438,8 @@ fn a_removal_ends_the_wait() {
     l.take(entry);
     l.hub().cut_off(&l.pc.id(), &l.phone.id(), NOW).unwrap();
     let (overview, entry) = l.removal(&l.pc, &l.phone);
-    l.push(&l.pc, std::slice::from_ref(&entry), Some(&overview)).unwrap();
+    l.push(&l.pc, std::slice::from_ref(&entry), Some(&overview))
+        .unwrap();
     l.take(entry);
     assert!(l.put(&third, &l.item("a", 1, "x"), None).unwrap());
 }
