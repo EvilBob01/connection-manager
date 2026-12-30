@@ -1,6 +1,6 @@
 # Handoff
 
-For whoever (person or Claude session) works on this project next. Written 2026-12-26 at version 0.7.0.
+For whoever (person or Claude session) works on this project next. Last updated 2026-12-30 at version 0.7.0.
 Features, usage and the table of source files are in [README.md](README.md); this file has what is not there.
 Check the state below against GitHub before relying on it, and update or delete this file when it goes stale.
 
@@ -11,6 +11,11 @@ Check the state below against GitHub before relying on it, and update or delete 
 | Linux and Windows desktop app | Released |
 | Browser version and its relay | Released (SSH with passwords and keys, Telnet) |
 | Android version | Released since 0.6.0 (SSH with passwords and keys, Telnet) |
+| SSH to old switches and servers, in the browser and Android versions | On `main` (pull request 12), **not released** |
+| Hub | In progress, not usable: libraries `trust/` and `hub/` on `main`, not part of any program |
+
+Work paused on 2026-12-30 with nothing half done: no open pull request, and the builds of `main` pass. Two branches
+are not merged and are not meant to be, `iroh-test` and `switch-test`; they hold the programs of the two trials.
 
 ### Checked on a real phone (Android 13, arm64)
 
@@ -22,6 +27,9 @@ key file picker opens. All against the local test server described below.
 
 - Android: key logins, choosing a key file to the end, Telnet, a master password, long periods in the
   background, tablets, other keyboards than Gboard, a real SSH server.
+- Browser and Android: the support for old switches and servers, in the app itself. Only the separate test program was
+  tried, on a real switch and two old servers, and it worked.
+- The hub's libraries: only automatic tests, no real hub or devices.
 - Browser: a real SSH server, browsers other than Chromium, the relay on Windows.
 - Desktop: the `.rpm`, X11 forwarding on Windows, Telnet through a real SSH gateway to a real switch (tried
   only against the local test server, on Windows).
@@ -30,20 +38,38 @@ key file picker opens. All against the local test server described below.
 
 In this order:
 
-1. The hub, a bastion and session sync server for many users: [docs/hub-design.md](docs/hub-design.md), rewritten
-   2026-12-26. The older design (one person's machine, reached over SSH) no longer applies. The owner has answered
-   most questions (2026-12-28 and 29); 11 can wait for the second release. The owner approved the design on 2026-12-29. Step 1 under
-   *Releases* there has begun: the shared library is in `core/`. Still to do in it: the trial of iroh
-   on real networks (needs the owner's devices). On simulated ones it did what the hub needs: see *How it could work*
-   there; the program is on the branch `iroh-test`. The part of step 2 that does not need the network has begun too:
-   keys, trusted devices and the encrypted list, in `trust/`, and accounts,
-   invitations, logins and the storage of both lists, in `hub/`, both used by nothing yet. What follows needs the
-   connection, and so the trial of iroh; only restoring a backup does not. The trial with old switches is done; the branch `switch-test` has its program. The design of keys and logins is approved:
-   [docs/hub-security.md](docs/hub-security.md).
+1. The hub, a bastion and session sync server for many users. The design is [docs/hub-design.md](docs/hub-design.md),
+   and [docs/hub-security.md](docs/hub-security.md) for keys, logins and lists; the owner has approved both, with all
+   additions up to pull request 16. Build order: *Releases* in the first one. See *The hub* below.
 2. The tmux trial in [docs/hub-setup.md](docs/hub-setup.md). The VM exists since 2026-12-24 and tmux on it survives
    a logout. Still to do: the owner's firewall rules and VPN, then the trial from the desktop and the phone, which
    also tests key logins from the phone on a real server.
 3. The other items under *Not tested*.
+
+### The hub
+
+| Step | State |
+|---|---|
+| 1. Shared library `core/` | Done (pull request 10) |
+| 1. Trial with old switches | Done; led to pull request 12 |
+| 1. Trial of iroh | Works on simulated networks. **Waits for the owner:** a run between home and mobile data |
+| 2. Keys, list of trusted devices, encrypted entries, approval with six digits: `trust/` | Done (pull request 14) |
+| 2. Accounts, invitations, logins, administrators: `hub/` | Done (pull request 15) |
+| 2. Storage of both lists, removing a device from another one: `hub/` | Done (pull request 16) |
+| 2. Restoring a backup | Not begun; the only part left that needs no connection |
+| 2. The connection, and everything after it | Not begun; waits for the trial of iroh |
+
+- **Trial of iroh:** the program is in `trials/iroh-test` on the branch `iroh-test`; its builds are the artifacts of that
+  branch's latest run on GitHub. What was measured so far is in the design under *How it could work*.
+- **Restoring a backup:** the rules are in `docs/hub-security.md` under *The hub's folder*. It is a command that marks
+  each account and cancels open invitations. A marked account can do nothing until its user has confirmed the list of
+  devices with password and code. The hub also has to tell each device to fetch the whole saved list once.
+- **Left for the connection:** messages between two devices during an approval, cards for several hubs, statements of
+  which change a device has seen, moving to a hub with a new key. `hub/` trusts that whoever calls it has proven the
+  device's key, and expects its caller to limit how many calls wait; see the start of `hub/src/lib.rs`.
+- **How it was checked:** each part had an independent security review, and was broken on purpose in many places to see
+  whether the tests notice (`cargo mutants`). Second reviews found gaps that the first fixes had made, so review fixes
+  too.
 
 Ideas, none of them promised: SFTP, tunnels, jump hosts and session import in the browser and Android
 versions; MobaXterm import of other shells and serial settings, which needs a sample line from a real export.
@@ -110,6 +136,9 @@ other. Linting for Android itself also needs the NDK's clang (minimum API level 
 CC_aarch64_linux_android=$NDK_BIN/aarch64-linux-android26-clang AR_aarch64_linux_android=$NDK_BIN/llvm-ar \
   cargo clippy --lib --target aarch64-linux-android -- -D warnings
 ```
+
+On a computer without Rust, push to a throwaway branch with a small workflow of its own that runs these for the crates
+you changed, and delete the branch afterwards.
 
 ## Trying it out
 

@@ -425,6 +425,8 @@ when the repository has the secrets `ANDROID_KEYSTORE_BASE64` (the keystore file
 | `core/src/launch.rs` | Session → command line (ssh/telnet args, RDP/VNC templates), askpass helper |
 | `core/src/config.rs` | Sessions, settings, TOML storage, password encryption |
 | `core/src/webfs.rs` | Browser version: settings kept in localStorage |
+| `trust/` | Keys, trusted devices and encrypted lists for the planned hub; not used yet |
+| `hub/` | Accounts, logins and storage of the planned hub; not used yet |
 | `relay/` | `connection-manager-relay`, the WebSocket-to-TCP relay |
 | `web/` | The web page and its build script |
 | `vendor/alacritty_terminal/` | alacritty_terminal, patched to build for the browser and Android |
