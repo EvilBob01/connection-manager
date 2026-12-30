@@ -105,7 +105,6 @@ pub struct DeviceInfo {
 
 pub(crate) struct Account {
     pub id: i64,
-    pub name: String,
     pub admin: bool,
     pub disabled: bool,
     password: Password,
@@ -117,7 +116,6 @@ pub(crate) struct Account {
 fn account(row: &Row) -> rusqlite::Result<Account> {
     Ok(Account {
         id: row.get("id")?,
-        name: row.get("name")?,
         admin: row.get("admin")?,
         disabled: row.get("disabled")?,
         password: row.get("password")?,
