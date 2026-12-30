@@ -491,6 +491,7 @@ impl Hub {
         let device = proof.turn.device()?;
         let before = self.step(|tx| known(tx, device))?;
         let right = self.slowly(&self.known, || before.password.is(proof.password));
+        let mut proven = false;
         let done = self.step(|tx| {
             let account = known(tx, device)?;
             let right = right && account.id == before.id && account.password == before.password;
@@ -508,11 +509,14 @@ impl Hub {
             }
             let sql = "UPDATE devices SET code_at = ? WHERE id = ?";
             tx.execute(sql, params![now, device])?;
+            proven = true;
             work(tx, &account).map(Some)
-        })?;
-        let done = done.ok_or(Error::Refused)?;
-        proof.turn.succeeded();
-        Ok(done)
+        });
+        // Also if the work was not possible: it was no wrong guess.
+        if proven {
+            proof.turn.succeeded();
+        }
+        done?.ok_or(Error::Refused)
     }
 
     /// Returns new backup codes, if these were asked for.

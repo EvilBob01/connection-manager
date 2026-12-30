@@ -317,8 +317,7 @@ fn every_wrong_login_looks_the_same() {
     let code = s.bob.code(NOW);
     s.hub.disable(&s.ann.device, "bob", NOW).unwrap();
     refused(login(&s.hub, HOME, "bob", PASSWORD, &code, NOW));
-    enable(&s.hub, &s.ann, "bob", NOW)
-        .unwrap();
+    enable(&s.hub, &s.ann, "bob", NOW).unwrap();
     refused(login(&s.hub, HOME, "nobody", PASSWORD, &code, NOW));
     refused(login(&s.hub, HOME, "no such name!", PASSWORD, &code, NOW));
     refused(login(&s.hub, HOME, "", PASSWORD, &code, NOW));
@@ -746,6 +745,7 @@ fn after_some_days_a_device_needs_a_code() {
     // Until then it sees nothing, and an administrator can do nothing.
     let seen = s.hub.notices(&s.bob.device, 0, last);
     assert!(matches!(seen, Err(Error::CodeNeeded)));
+    let last = NOW + 30 * DAY;
     let accounts = s.hub.accounts(&s.ann.device, last);
     assert!(matches!(accounts, Err(Error::CodeNeeded)));
     // Password and code do, and count as the new code.
@@ -1060,8 +1060,7 @@ fn a_reset_waits_until_the_account_is_enabled() {
     let secret = reset(&s.hub, &s.ann, "bob", true, NOW).unwrap();
     s.hub.disable(&s.ann.device, "bob", NOW).unwrap();
     assert!(s.bob.accept(&s.hub, &secret, NOW).is_err());
-    enable(&s.hub, &s.ann, "bob", NOW)
-        .unwrap();
+    enable(&s.hub, &s.ann, "bob", NOW).unwrap();
     s.bob.accept(&s.hub, &secret, NOW).unwrap();
 }
 
