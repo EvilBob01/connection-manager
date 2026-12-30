@@ -804,6 +804,7 @@ fn a_new_list_leaves_the_old_one_until_it_is_deleted() {
     assert_eq!(l.items().len(), 1);
     let told = events(l.hub(), &l.s.bob, NOW);
     assert_eq!(told.last(), Some(&Event::ListRestarted));
+    assert!(!told.contains(&Event::ListReturned));
 
     // The phone is only in the old one, which takes no more changes.
     assert!(l.is_on_hub(&l.phone));
