@@ -346,7 +346,11 @@ impl Hub {
     /// Checking a long chain takes a while. Each device can do one at a time,
     /// so that somebody with an endless chain does not keep others waiting,
     /// and a thief not the user with the recovery key.
-    pub(crate) fn check_chain<T>(&self, device: &DeviceId, work: impl FnOnce() -> Result<T>) -> Result<T> {
+    pub(crate) fn check_chain<T>(
+        &self,
+        device: &DeviceId,
+        work: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
         if !lock(&self.checking).insert(*device) {
             return Err(Error::Busy);
         }

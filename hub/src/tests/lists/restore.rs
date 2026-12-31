@@ -382,7 +382,8 @@ fn two_devices_that_confirm_at_once_do_not_undo_each_other() {
             password: PASSWORD,
             code: &code,
         };
-        hub.confirm(proof, &Shown::Current(push), &[phone], NOW).unwrap();
+        hub.confirm(proof, &Shown::Current(push), &[phone], NOW)
+            .unwrap();
     });
     unknown(l.confirm(&l.phone, 2, &[], &[pc]));
     assert!(l.is_on_hub(&l.pc));

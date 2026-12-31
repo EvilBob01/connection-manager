@@ -30,8 +30,8 @@ use rusqlite::{Connection, OptionalExtension as _, Transaction, TransactionBehav
 pub use admin::{AccountInfo, InvitationInfo};
 pub use attempts::Turn;
 pub use lists::{ListInfo, Push, Put};
-pub use restore::Shown;
 pub use login::{Access, Change, DeviceInfo, Event, Invitation, NewLogin, Notice, Proof};
+pub use restore::Shown;
 use secrets::Password;
 
 /// Seconds since 1970.

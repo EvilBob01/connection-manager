@@ -59,7 +59,12 @@ fn check_free(file: &Path) -> Result<()> {
 /// Makes a new file. It is marked first and gets its name last, so that
 /// nothing that stops halfway leaves one that is not marked. If the computer
 /// stops, the unfinished file stays, and has to be deleted by hand.
-fn make(folder: &Path, name: &str, now: Time, fill: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+fn make(
+    folder: &Path,
+    name: &str,
+    now: Time,
+    fill: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
     let done = folder.join(name);
     check_free(&done)?;
     let path = beside(&done, ".unfinished");
@@ -140,13 +145,7 @@ impl Hub {
     ///
     /// `lost` are devices that the user does not have any more. They are off
     /// the hub at once, and the next step is to remove them from the list.
-    pub fn confirm(
-        &self,
-        proof: Proof,
-        shown: &Shown,
-        lost: &[DeviceId],
-        now: Time,
-    ) -> Result<()> {
+    pub fn confirm(&self, proof: Proof, shown: &Shown, lost: &[DeviceId], now: Time) -> Result<()> {
         proof.turn.check(now)?;
         let device = *proof.turn.device()?;
         if lost.contains(&device) {
