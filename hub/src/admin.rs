@@ -184,8 +184,9 @@ impl Hub {
     pub fn accounts(&self, device: &DeviceId, now: Time) -> Result<Vec<AccountInfo>> {
         self.step(|tx| {
             admin(tx, device, now)?;
-            let mut query =
-                tx.prepare("SELECT id, name, admin, disabled, restored FROM accounts ORDER BY name")?;
+            let mut query = tx.prepare(
+                "SELECT id, name, admin, disabled, restored FROM accounts ORDER BY name",
+            )?;
             let mut rows = query.query([])?;
             let mut all = Vec::new();
             while let Some(r) = rows.next()? {

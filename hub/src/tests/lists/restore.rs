@@ -114,7 +114,10 @@ fn confirming_opens_the_account_and_no_other() {
     assert!(l.put(&l.phone, &l.item("a", 1, "x"), None).unwrap());
 
     marked(l.hub().access(&l.s.ann.device, NOW));
-    as_person(l.hub(), &l.s.ann, NOW, |p| l.hub().confirm(p, None, &[], NOW)).unwrap();
+    as_person(l.hub(), &l.s.ann, NOW, |p| {
+        l.hub().confirm(p, None, &[], NOW)
+    })
+    .unwrap();
     let all = l.hub().accounts(&l.s.ann.device, NOW).unwrap();
     assert!(all.iter().all(|a| !a.restored));
     // Once is enough.
@@ -124,7 +127,10 @@ fn confirming_opens_the_account_and_no_other() {
 #[test]
 fn an_administrator_sees_who_has_not_confirmed() {
     let l = restored();
-    as_person(l.hub(), &l.s.ann, NOW, |p| l.hub().confirm(p, None, &[], NOW)).unwrap();
+    as_person(l.hub(), &l.s.ann, NOW, |p| {
+        l.hub().confirm(p, None, &[], NOW)
+    })
+    .unwrap();
     let all = l.hub().accounts(&l.s.ann.device, NOW).unwrap();
     let all: Vec<_> = all.iter().map(|a| (&a.name[..], a.restored)).collect();
     assert_eq!(all, [("ann", false), ("bob", true)]);

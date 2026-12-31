@@ -21,7 +21,12 @@ use crate::{
 
 /// Makes a new file. It is marked first and gets its name last, so that
 /// nothing that stops halfway leaves one that is not marked.
-fn make(folder: &Path, name: &str, now: Time, fill: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+fn make(
+    folder: &Path,
+    name: &str,
+    now: Time,
+    fill: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
     // SQLite would mix what is left of an older one with the new one.
     for end in ["", "-wal", "-journal"] {
         if folder.join(format!("{name}{end}")).exists() {
@@ -101,7 +106,10 @@ impl Hub {
         }
         let who = |tx: &Transaction| {
             let account = known_or_restored(tx, &device)?;
-            account.restored.then_some(account.id).ok_or(Error::NotAllowed)
+            account
+                .restored
+                .then_some(account.id)
+                .ok_or(Error::NotAllowed)
         };
         self.step(who)?;
         let pushed = match push {
@@ -126,7 +134,10 @@ impl Hub {
                     let done = pushed.take(tx, account.id, &device, push, now)?;
                     done.ok_or(Error::Changed)?;
                     let all = lists(tx, account.id)?;
-                    if !all.iter().any(|l| l.info.current && l.info.id == *push.list) {
+                    if !all
+                        .iter()
+                        .any(|l| l.info.current && l.info.id == *push.list)
+                    {
                         return Err(Error::NotAllowed);
                     }
                 }
