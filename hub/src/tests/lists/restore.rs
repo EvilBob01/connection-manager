@@ -29,7 +29,7 @@ fn marked<T: std::fmt::Debug>(result: Result<T>) {
     assert!(matches!(result, Err(Error::Restored)), "{result:?}");
 }
 
-fn new(chain: &Chain, instead_of: Option<ListId>) -> Shown<'_> {
+fn new(chain: &Chain, instead_of: Option<[u8; 32]>) -> Shown<'_> {
     let chain = chain.entries();
     Shown::New { chain, instead_of }
 }
@@ -288,8 +288,7 @@ fn a_list_restarted_since_the_backup_counts() {
     changed(l.confirm_with(&laptop, &new(&chain, None), &[]));
 
     let lost = [l.pc.id(), l.phone.id()];
-    l.confirm_with(&laptop, &new(&chain, old), &lost)
-        .unwrap();
+    l.confirm_with(&laptop, &new(&chain, old), &lost).unwrap();
     let all = l.hub().lists(&laptop.id(), NOW).unwrap();
     assert_eq!((all[0].id, all[0].current), (*l.chain.account(), false));
     assert_eq!((all[1].id, all[1].current), (*chain.account(), true));

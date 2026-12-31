@@ -8,11 +8,11 @@
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
-use connection_manager_trust::chain::Update;
+use connection_manager_trust::chain::{Account as ListId, Update};
 use connection_manager_trust::keys::{DeviceId, Kind};
 use rusqlite::{Connection, Transaction, params};
 
-use crate::lists::{ListId, Push, hold_for_removal, insert, lists, read_new};
+use crate::lists::{Push, hold_for_removal, insert, lists, read_new};
 use crate::login::{known_or_restored, remove_device};
 use crate::{
     Error, Event, FILE, Hub, Proof, Result, Time, create_private, device_account, io, lock,
