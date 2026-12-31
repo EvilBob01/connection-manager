@@ -23,6 +23,10 @@ const FIRST_CODES: Time = 86400;
 pub struct Access {
     pub account: i64,
     pub admin: bool,
+    /// Changes when the hub was restored from a backup. The device then
+    /// fetches the notices and the whole saved list again, as the numbers it
+    /// remembers mean something else.
+    pub generation: i64,
 }
 
 /// What the app shows before the invitation is accepted.
@@ -84,11 +88,15 @@ pub enum Event {
     /// The recovery key of an older list has made that one current again.
     ListReturned,
     OldListDeleted,
+    /// From a backup; what happened since then is not known.
+    HubRestored,
+    /// By which device.
+    RestoreConfirmed,
     /// Written by a newer version.
     Other,
 }
 
-const EVENTS: [Event; 15] = [
+const EVENTS: [Event; 17] = [
     Event::DeviceAdded,
     Event::DeviceRemoved,
     Event::PasswordChanged,
@@ -104,6 +112,8 @@ const EVENTS: [Event; 15] = [
     Event::ListRestarted,
     Event::ListReturned,
     Event::OldListDeleted,
+    Event::HubRestored,
+    Event::RestoreConfirmed,
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,6 +136,7 @@ pub(crate) struct Account {
     pub id: i64,
     pub admin: bool,
     pub disabled: bool,
+    pub restored: bool,
     password: Password,
     code_secret: Zeroizing<[u8; 20]>,
     code_step: i64,
@@ -137,6 +148,7 @@ fn account(row: &Row) -> rusqlite::Result<Account> {
         id: row.get("id")?,
         admin: row.get("admin")?,
         disabled: row.get("disabled")?,
+        restored: row.get("restored")?,
         password: row.get("password")?,
         code_secret: Zeroizing::new(row.get("code_secret")?),
         code_step: row.get("code_step")?,
@@ -149,16 +161,25 @@ pub(crate) fn by_name(tx: &Transaction, name: &str) -> Result<Option<Account>> {
     Ok(tx.query_row(sql, [name], account).optional()?)
 }
 
-/// The account of a device that may log in.
+/// The account of a device that may use the hub.
 pub(crate) fn known(tx: &Transaction, device: &DeviceId) -> Result<Account> {
+    let account = known_or_restored(tx, device)?;
+    if account.restored {
+        return Err(Error::Restored);
+    }
+    Ok(account)
+}
+
+/// Also one that has to wait until the user has confirmed the devices. **Only
+/// for what leads to that.**
+pub(crate) fn known_or_restored(tx: &Transaction, device: &DeviceId) -> Result<Account> {
     let sql = "SELECT * FROM accounts WHERE disabled = 0
         AND id = (SELECT account FROM devices WHERE id = ?)";
     let found = tx.query_row(sql, [device], account).optional()?;
     found.ok_or(Error::Unknown)
 }
 
-pub(crate) fn access(tx: &Transaction, device: &DeviceId, now: Time) -> Result<Access> {
-    let account = known(tx, device)?;
+fn check_code_days(tx: &Transaction, device: &DeviceId, now: Time) -> Result<()> {
     let needed = tx.query_row(
         "SELECT code_days > 0 AND code_at + code_days * 86400 <= ? FROM hub, devices WHERE id = ?",
         params![now, device],
@@ -167,10 +188,25 @@ pub(crate) fn access(tx: &Transaction, device: &DeviceId, now: Time) -> Result<A
     if needed {
         return Err(Error::CodeNeeded);
     }
+    Ok(())
+}
+
+pub(crate) fn access(tx: &Transaction, device: &DeviceId, now: Time) -> Result<Access> {
+    let account = known(tx, device)?;
+    check_code_days(tx, device, now)?;
     Ok(Access {
         account: account.id,
         admin: account.admin,
+        generation: tx.query_row("SELECT generation FROM hub", [], |r| r.get(0))?,
     })
+}
+
+/// The account whose list of devices this device may read. After a restore it
+/// needs that before the user can confirm it, and every device had it anyway.
+pub(crate) fn reader(tx: &Transaction, device: &DeviceId, now: Time) -> Result<i64> {
+    let account = known_or_restored(tx, device)?;
+    check_code_days(tx, device, now)?;
+    Ok(account.id)
 }
 
 /// The count of wrong codes: of a known device, or of all others together.
@@ -443,7 +479,7 @@ impl Hub {
         turn.check(now)?;
         device_name(called)?;
         let name = turn.name()?;
-        let found = self.step(|tx| match known(tx, device) {
+        let found = self.step(|tx| match known_or_restored(tx, device) {
             Ok(_) => Err(Error::NotAllowed),
             Err(Error::Unknown) => by_name(tx, name),
             Err(e) => Err(e),
@@ -476,7 +512,7 @@ impl Hub {
     /// For a known device after [`Error::CodeNeeded`].
     pub fn enter_code(&self, device: &DeviceId, code: &str, now: Time) -> Result<()> {
         let right = self.step(|tx| {
-            let account = known(tx, device)?;
+            let account = known_or_restored(tx, device)?;
             let right = take_code(tx, &account, Some(device), code, now)?;
             if right {
                 let sql = "UPDATE devices SET code_at = ? WHERE id = ?";
@@ -495,13 +531,24 @@ impl Hub {
         now: Time,
         work: impl FnOnce(&Transaction, &Account) -> Result<T>,
     ) -> Result<T> {
+        self.proven_by(known, proof, now, work)
+    }
+
+    /// `who` is [`known`] or [`known_or_restored`].
+    pub(crate) fn proven_by<T>(
+        &self,
+        who: fn(&Transaction, &DeviceId) -> Result<Account>,
+        proof: Proof,
+        now: Time,
+        work: impl FnOnce(&Transaction, &Account) -> Result<T>,
+    ) -> Result<T> {
         proof.turn.check(now)?;
         let device = proof.turn.device()?;
-        let before = self.step(|tx| known(tx, device))?;
+        let before = self.step(|tx| who(tx, device))?;
         let right = self.slowly(&self.known, || before.password.is(proof.password));
         let mut proven = false;
         let done = self.step(|tx| {
-            let account = known(tx, device)?;
+            let account = who(tx, device)?;
             let right = right && account.id == before.id && account.password == before.password;
             let right = if right {
                 take_code(tx, &account, Some(device), proof.code, now)?

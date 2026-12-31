@@ -8,6 +8,8 @@ use zeroize::Zeroizing;
 
 use super::*;
 
+mod restore;
+
 /// Bob's computer and phone, both trusted.
 struct Lists {
     s: Set,

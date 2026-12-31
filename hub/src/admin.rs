@@ -20,6 +20,8 @@ pub struct AccountInfo {
     pub name: String,
     pub admin: bool,
     pub disabled: bool,
+    /// Has not confirmed the devices since the hub was restored.
+    pub restored: bool,
     pub devices: Vec<DeviceInfo>,
 }
 
@@ -183,7 +185,7 @@ impl Hub {
         self.step(|tx| {
             admin(tx, device, now)?;
             let mut query =
-                tx.prepare("SELECT id, name, admin, disabled FROM accounts ORDER BY name")?;
+                tx.prepare("SELECT id, name, admin, disabled, restored FROM accounts ORDER BY name")?;
             let mut rows = query.query([])?;
             let mut all = Vec::new();
             while let Some(r) = rows.next()? {
@@ -191,6 +193,7 @@ impl Hub {
                     name: r.get(1)?,
                     admin: r.get(2)?,
                     disabled: r.get(3)?,
+                    restored: r.get(4)?,
                     devices: devices(tx, r.get(0)?)?,
                 });
             }

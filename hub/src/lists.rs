@@ -15,7 +15,7 @@ use connection_manager_trust::keys::{DeviceId, Kind};
 use connection_manager_trust::{self as trust, Hash};
 use rusqlite::{OptionalExtension as _, Transaction, params};
 
-use crate::login::{access, remove_device};
+use crate::login::{access, reader, remove_device};
 use crate::{Error, Event, Hub, Proof, Result, Time, device_account, lock, tell};
 
 /// How long the others have to wait for a device that removes another one.
@@ -59,16 +59,16 @@ pub struct Put<'a> {
     pub replaces: Option<Hash>,
 }
 
-struct List {
+pub(crate) struct List {
     row: i64,
-    info: ListInfo,
+    pub info: ListInfo,
     /// `ListKey::id` of the current list key.
     key: Hash,
     holder: Option<DeviceId>,
     held_until: Time,
 }
 
-fn lists(tx: &Transaction, account: i64) -> Result<Vec<List>> {
+pub(crate) fn lists(tx: &Transaction, account: i64) -> Result<Vec<List>> {
     let sql = "SELECT id, list, current, length, last, revision, key, holder, held_until
         FROM lists WHERE account = ? ORDER BY id";
     let mut query = tx.prepare(sql)?;
@@ -100,10 +100,10 @@ fn current(tx: &Transaction, account: i64) -> Result<Option<List>> {
 }
 
 /// What a [`Push`] would change.
-struct Pushed {
+pub(crate) struct Pushed {
     old: Chain,
     new: Chain,
-    update: Update,
+    pub update: Update,
     /// So many entries stay.
     keep: usize,
     /// It begins with a repair.
@@ -127,9 +127,50 @@ impl Pushed {
             repair,
         })
     }
-}
 
-impl Pushed {
+    pub fn check_sender(&self, device: &DeviceId) -> Result<()> {
+        self.new.device(device).map(|_| ()).ok_or(Error::NotAllowed)
+    }
+
+    pub fn check_overview(&self, push: &Push) -> Result<()> {
+        let overview = push.overview.filter(|_| self.update != Update::Behind);
+        if overview.is_some_and(|o| o.hash() != *self.new.overview()) {
+            return Err(Error::List(trust::Error::NotInOverview));
+        }
+        Ok(())
+    }
+
+    /// Nothing if the lists have changed since. **Complete the step then too.**
+    pub fn take(
+        &self,
+        tx: &Transaction,
+        account: i64,
+        device: &DeviceId,
+        push: &Push,
+        now: Time,
+    ) -> Result<Option<Update>> {
+        let list = list(tx, account, push.list)?;
+        let changes = matches!(self.update, Update::Extended | Update::Repaired);
+        let other_items = push.revision.is_some_and(|r| r != list.info.revision);
+        if list.info.last != *self.old.last() || changes && other_items {
+            // A thief who keeps changing the list must not get in the way
+            // of the recovery key: the next attempt will fit.
+            if self.repair {
+                hold(tx, list.row, device, now)?;
+            }
+            return Ok(None);
+        }
+        if changes {
+            self.store(tx, account, &list, device, now)?;
+        }
+        let overview = push.overview.filter(|_| self.update != Update::Behind);
+        if self.new.key_id() != self.old.key_id() || overview.is_some() {
+            let sql = "UPDATE lists SET overview = ? WHERE id = ?";
+            tx.execute(sql, params![overview.map(Overview::to_bytes), list.row])?;
+        }
+        Ok(Some(self.update))
+    }
+
     fn store(
         &self,
         tx: &Transaction,
@@ -189,6 +230,21 @@ impl List {
 fn hold(tx: &Transaction, row: i64, device: &DeviceId, now: Time) -> Result<()> {
     let sql = "UPDATE lists SET holder = ?, held_until = ? WHERE id = ?";
     tx.execute(sql, params![device, now + HOLD, row])?;
+    Ok(())
+}
+
+/// The same after a restore, for a trusted app.
+pub(crate) fn hold_for_removal(
+    tx: &Transaction,
+    account: i64,
+    device: &DeviceId,
+    now: Time,
+) -> Result<()> {
+    if let Some(list) = current(tx, account)?
+        && list.kind(tx, device)? == Some(Kind::App)
+    {
+        hold(tx, list.row, device, now)?;
+    }
     Ok(())
 }
 
@@ -312,7 +368,7 @@ impl Hub {
     /// The current list comes last.
     pub fn lists(&self, device: &DeviceId, now: Time) -> Result<Vec<ListInfo>> {
         self.step(|tx| {
-            let account = access(tx, device, now)?.account;
+            let account = reader(tx, device, now)?;
             let mut all: Vec<_> = lists(tx, account)?.into_iter().map(|l| l.info).collect();
             all.sort_by_key(|l| l.current);
             Ok(all)
@@ -329,7 +385,7 @@ impl Hub {
         now: Time,
     ) -> Result<Vec<Vec<u8>>> {
         self.step(|tx| {
-            let account = access(tx, device, now)?.account;
+            let account = reader(tx, device, now)?;
             let from = i64::try_from(from).unwrap_or(i64::MAX);
             entries(tx, list(tx, account, id)?.row, from, ANSWER)
         })
@@ -428,14 +484,17 @@ impl Hub {
         })
     }
 
-    /// Takes changes to the list of trusted devices, if they are signed as
-    /// they must be and follow what is there. Devices that are no longer in
-    /// it are taken off the hub too. A device that gets [`Update::Behind`]
-    /// has less than the hub.
-    pub fn push(&self, device: &DeviceId, push: &Push, now: Time) -> Result<Update> {
+    /// Compares what is sent with what is there. `who` finds the account, if
+    /// the device may do this.
+    pub(crate) fn check_push(
+        &self,
+        device: &DeviceId,
+        push: &Push,
+        who: &dyn Fn(&Transaction) -> Result<i64>,
+    ) -> Result<(i64, Pushed)> {
         let read = || {
             self.step(|tx| {
-                let account = access(tx, device, now)?.account;
+                let account = who(tx)?;
                 Ok((account, list(tx, account, push.list)?.info))
             })
         };
@@ -448,41 +507,23 @@ impl Hub {
                 result => result,
             }
         })?;
-        let Pushed {
-            old, new, update, ..
-        } = &pushed;
-        let update = *update;
-        if new.device(device).is_none() {
-            return Err(Error::NotAllowed);
-        }
-        let overview = push.overview.filter(|_| update != Update::Behind);
-        if overview.is_some_and(|o| o.hash() != *new.overview()) {
-            return Err(Error::List(trust::Error::NotInOverview));
-        }
+        Ok((account, pushed))
+    }
 
+    /// Takes changes to the list of trusted devices, if they are signed as
+    /// they must be and follow what is there. Devices that are no longer in
+    /// it are taken off the hub too. A device that gets [`Update::Behind`]
+    /// has less than the hub.
+    pub fn push(&self, device: &DeviceId, push: &Push, now: Time) -> Result<Update> {
+        let who = |tx: &Transaction| Ok(access(tx, device, now)?.account);
+        let (account, pushed) = self.check_push(device, push, &who)?;
+        pushed.check_sender(device)?;
+        pushed.check_overview(push)?;
         let done = self.step(|tx| {
-            if access(tx, device, now)?.account != account {
+            if who(tx)? != account {
                 return Err(Error::Unknown);
             }
-            let list = list(tx, account, push.list)?;
-            let changes = matches!(update, Update::Extended | Update::Repaired);
-            let other_items = push.revision.is_some_and(|r| r != list.info.revision);
-            if list.info.last != *old.last() || changes && other_items {
-                // A thief who keeps changing the list must not get in the way
-                // of the recovery key: the next attempt will fit.
-                if pushed.repair {
-                    hold(tx, list.row, device, now)?;
-                }
-                return Ok(None);
-            }
-            if changes {
-                pushed.store(tx, account, &list, device, now)?;
-            }
-            if new.key_id() != old.key_id() || overview.is_some() {
-                let sql = "UPDATE lists SET overview = ? WHERE id = ?";
-                tx.execute(sql, params![overview.map(Overview::to_bytes), list.row])?;
-            }
-            Ok(Some(update))
+            pushed.take(tx, account, device, push, now)
         })?;
         done.ok_or(Error::Changed)
     }
