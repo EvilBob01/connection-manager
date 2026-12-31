@@ -14,7 +14,7 @@ Check the state below against GitHub before relying on it, and update or delete 
 | SSH to old switches and servers, in the browser and Android versions | On `main` (pull request 12), **not released** |
 | Hub | In progress, not usable: libraries `trust/` and `hub/` on `main`, not part of any program |
 
-On 2026-12-31 pull request 18 (backups and restoring them) waits for the owner. The builds of `main` pass. Two branches
+On 2026-12-31 pull request 18 (backups and restoring them) was merged. The builds of `main` pass. Two branches
 are not merged and are not meant to be, `iroh-test` and `switch-test`; they hold the programs of the two trials.
 
 ### Checked on a real phone (Android 13, arm64)
@@ -40,7 +40,7 @@ In this order:
 
 1. The hub, a bastion and session sync server for many users. The design is [docs/hub-design.md](docs/hub-design.md),
    and [docs/hub-security.md](docs/hub-security.md) for keys, logins and lists; the owner has approved both, with all
-   additions up to pull request 16. Build order: *Releases* in the first one. See *The hub* below.
+   additions up to pull request 18. Build order: *Releases* in the first one. See *The hub* below.
 2. The tmux trial in [docs/hub-setup.md](docs/hub-setup.md). The VM exists since 2026-12-24 and tmux on it survives
    a logout. Still to do: the owner's firewall rules and VPN, then the trial from the desktop and the phone, which
    also tests key logins from the phone on a real server.
@@ -56,7 +56,7 @@ In this order:
 | 2. Keys, list of trusted devices, encrypted entries, approval with six digits: `trust/` | Done (pull request 14) |
 | 2. Accounts, invitations, logins, administrators: `hub/` | Done (pull request 15) |
 | 2. Storage of both lists, removing a device from another one: `hub/` | Done (pull request 16) |
-| 2. Making and restoring a backup: `hub/` | Pull request 18, waits for the owner; then all parts left need the connection |
+| 2. Making and restoring a backup: `hub/` | Done (pull request 18); all parts left need the connection |
 | 2. The connection, and everything after it | Not begun; waits for the trial of iroh |
 
 - **Trial of iroh:** the program is in `trials/iroh-test` on the branch `iroh-test`; its builds are the artifacts of that
