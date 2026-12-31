@@ -29,6 +29,11 @@ fn marked<T: std::fmt::Debug>(result: Result<T>) {
     assert!(matches!(result, Err(Error::Restored)), "{result:?}");
 }
 
+fn new(chain: &Chain, instead_of: Option<ListId>) -> Shown<'_> {
+    let chain = chain.entries();
+    Shown::New { chain, instead_of }
+}
+
 impl Lists {
     fn confirm(
         &self,
@@ -251,7 +256,7 @@ fn a_list_started_since_the_backup_counts() {
     let entry = l.chain.remove(&l.pc, &[thief.id()], nothing).unwrap();
     l.take(entry);
 
-    let shown = Shown::New(l.chain.entries());
+    let shown = new(&l.chain, None);
     not_allowed(l.confirm_with(&thief, &shown, &[]));
     l.confirm_with(&l.pc, &shown, &[]).unwrap();
     assert_eq!(l.stored(), l.chain.entries());
@@ -270,13 +275,20 @@ fn a_list_restarted_since_the_backup_counts() {
     on_hub(&l.s, &l.s.bob, &laptop);
     let mut forged = chain.entries().to_vec();
     *forged[0].last_mut().unwrap() ^= 1;
-    let forged = l.confirm_with(&laptop, &Shown::New(&forged), &[]);
+    let old = Some(*l.chain.account());
+    let shown = Shown::New {
+        chain: &forged,
+        instead_of: old,
+    };
+    let forged = l.confirm_with(&laptop, &shown, &[]);
     assert!(matches!(forged, Err(Error::List(_))));
     // One that the hub knows is not new.
-    not_allowed(l.confirm_with(&l.pc, &Shown::New(l.chain.entries()), &[]));
+    not_allowed(l.confirm_with(&l.pc, &new(&l.chain, old), &[]));
+    // The user has to know that the hub has another one.
+    changed(l.confirm_with(&laptop, &new(&chain, None), &[]));
 
     let lost = [l.pc.id(), l.phone.id()];
-    l.confirm_with(&laptop, &Shown::New(chain.entries()), &lost)
+    l.confirm_with(&laptop, &new(&chain, old), &lost)
         .unwrap();
     let all = l.hub().lists(&laptop.id(), NOW).unwrap();
     assert_eq!((all[0].id, all[0].current), (*l.chain.account(), false));
@@ -284,6 +296,20 @@ fn a_list_restarted_since_the_backup_counts() {
     assert!(!l.is_on_hub(&l.pc) && !l.is_on_hub(&l.phone));
     let told = l.hub().notices(&laptop.id(), 0, NOW).unwrap();
     assert!(told.iter().any(|n| n.event == Event::ListRestarted));
+}
+
+#[test]
+fn a_deleted_list_does_not_come_back_as_a_new_one() {
+    let mut l = lists();
+    let current = *l.restart().account();
+    let code = l.s.bob.code(NOW);
+    let proof = l.proof(&l.pc, &code);
+    l.hub().delete_list(proof, l.chain.account(), NOW).unwrap();
+    let backup = back_up(&l);
+    restore(&mut l, &backup);
+    // The phone has missed all of it.
+    not_allowed(l.confirm_with(&l.phone, &new(&l.chain, Some(current)), &[]));
+    assert_eq!(l.hub().lists(&l.pc.id(), NOW).unwrap()[0].id, current);
 }
 
 #[test]
@@ -298,7 +324,7 @@ fn a_browser_does_not_bring_a_new_list() {
         .unwrap();
     let all = [chain.entries(), &[entry]].concat();
     chain.update(&all).unwrap();
-    not_allowed(l.confirm_with(&browser, &Shown::New(chain.entries()), &[]));
+    not_allowed(l.confirm_with(&browser, &new(&chain, Some(*l.chain.account())), &[]));
 }
 
 #[test]
@@ -445,6 +471,8 @@ fn an_administrator_with_a_new_password_gets_in_again() {
     assert!(hub.access(&new.device, NOW).unwrap().admin);
     unknown(hub.access(&l.s.ann.device, NOW));
     unknown(hub.invite_reset_here("nobody", true, NOW));
+    hub.disable(&new.device, "bob", NOW).unwrap();
+    not_allowed(hub.invite_reset_here("bob", true, NOW));
 }
 
 #[test]
@@ -538,13 +566,20 @@ fn nothing_is_overwritten() {
     assert!(matches!(mixed, Err(Error::Exists)));
     // Somebody else may have made this one, to read what is written.
     let trap = tempfile::tempdir().unwrap();
-    std::fs::write(trap.path().join("hub.db.unfinished"), "").unwrap();
-    let trapped = Hub::restore(&file, trap.path(), NOW);
-    assert!(matches!(trapped, Err(Error::Exists)));
+    for name in ["hub.db.unfinished", "hub.db.unfinished-journal"] {
+        let planted = trap.path().join(name);
+        std::fs::write(&planted, "").unwrap();
+        let trapped = Hub::restore(&file, trap.path(), NOW);
+        assert!(matches!(trapped, Err(Error::Exists)));
+        // It may belong to another run.
+        std::fs::remove_file(&planted).unwrap();
+    }
     // The file of a hub in use is not all of it.
     let used = l.s.folder.path().join("hub.db");
     let new = tempfile::tempdir().unwrap();
     assert!(Hub::restore(&used, new.path(), NOW).is_err());
+    std::fs::write(backup.path().join("backup.db-journal"), "").unwrap();
+    assert!(Hub::restore(&file, new.path(), NOW).is_err());
 }
 
 #[test]

@@ -279,7 +279,9 @@ pub(crate) fn read_new(device: &DeviceId, entries: &[Vec<u8>]) -> Result<Chain> 
 }
 
 pub(crate) fn insert(tx: &Transaction, account: i64, chain: &Chain, now: Time) -> Result<()> {
-    if list(tx, account, chain.account()).is_ok() {
+    let sql = "SELECT EXISTS (SELECT 1 FROM deleted_lists WHERE account = ? AND list = ?)";
+    let deleted = tx.query_row(sql, params![account, chain.account()], |r| r.get(0))?;
+    if deleted || list(tx, account, chain.account()).is_ok() {
         return Err(Error::NotAllowed);
     }
     let sql = "UPDATE lists SET current = 0 WHERE account = ?";
@@ -497,6 +499,8 @@ impl Hub {
                 tx.execute(&format!("DELETE FROM {table} WHERE list = ?"), [list.row])?;
             }
             tx.execute("DELETE FROM lists WHERE id = ?", [list.row])?;
+            let sql = "INSERT INTO deleted_lists (account, list) VALUES (?, ?)";
+            tx.execute(sql, params![account.id, id])?;
             tell(tx, account.id, now, Event::OldListDeleted, "")
         })
     }

@@ -134,7 +134,14 @@ impl Hub {
         keep_devices: bool,
         now: Time,
     ) -> Result<Zeroizing<[u8; 32]>> {
-        self.step(|tx| reset(tx, None, &named(tx, name)?, keep_devices, now))
+        self.step(|tx| {
+            let account = named(tx, name)?;
+            // The invitation would not work.
+            if account.disabled {
+                return Err(Error::NotAllowed);
+            }
+            reset(tx, None, &account, keep_devices, now)
+        })
     }
 
     pub fn invite(&self, proof: Proof, make_admin: bool, now: Time) -> Result<Zeroizing<[u8; 32]>> {

@@ -189,6 +189,12 @@ CREATE TABLE notices (
     about TEXT NOT NULL
 ) STRICT;
 CREATE INDEX notices_account ON notices (account, id);
+-- So that a device that missed it does not bring one back.
+CREATE TABLE deleted_lists (
+    account INTEGER NOT NULL REFERENCES accounts,
+    list BLOB NOT NULL,
+    PRIMARY KEY (account, list)
+) STRICT;
 CREATE TABLE lists (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     account INTEGER NOT NULL REFERENCES accounts,

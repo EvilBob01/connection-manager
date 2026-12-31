@@ -12,7 +12,7 @@ use connection_manager_trust::chain::Update;
 use connection_manager_trust::keys::{DeviceId, Kind};
 use rusqlite::{Connection, Transaction, params};
 
-use crate::lists::{Push, hold_for_removal, insert, lists, read_new};
+use crate::lists::{ListId, Push, hold_for_removal, insert, lists, read_new};
 use crate::login::{known_or_restored, remove_device};
 use crate::{
     Error, Event, FILE, Hub, Proof, Result, Time, create_private, device_account, io, lock,
@@ -28,11 +28,15 @@ pub enum Shown<'a> {
     Current(Push<'a>),
     /// The whole chain of one that the hub does not know, because it was
     /// started after the backup.
-    New(&'a [Vec<u8>]),
+    New {
+        chain: &'a [Vec<u8>],
+        /// The hub's current one, which the user was shown too.
+        instead_of: Option<ListId>,
+    },
 }
 
-/// Deletes the file at the end, if it still has this name: it holds all the
-/// secrets of the hub.
+/// Deletes the file if something goes wrong: it holds all the secrets of the
+/// hub.
 struct Unfinished(PathBuf);
 
 impl Drop for Unfinished {
@@ -68,6 +72,7 @@ fn make(
     let done = folder.join(name);
     check_free(&done)?;
     let path = beside(&done, ".unfinished");
+    check_free(&path)?;
     // Not one that is there: somebody else may be able to read it.
     let file = create_private(folder, &path, true).map_err(|e| match e.kind() {
         std::io::ErrorKind::AlreadyExists => Error::Exists,
@@ -91,6 +96,8 @@ fn make(
     // A hub may have been started meanwhile.
     check_free(&done)?;
     std::fs::rename(&unfinished.0, &done).map_err(io)?;
+    // The name may belong to another one by now.
+    std::mem::forget(unfinished);
     #[cfg(unix)]
     File::open(folder).and_then(|f| f.sync_all()).map_err(io)?;
     Ok(())
@@ -174,12 +181,12 @@ impl Hub {
                 checked.check_overview(push)?;
                 pushed = Some((checked, push));
             }
-            Shown::New(entries) => {
-                let chain = self.check_chain(&device, || read_new(&device, entries))?;
+            Shown::New { chain, instead_of } => {
+                let chain = self.check_chain(&device, || read_new(&device, chain))?;
                 if chain.device(&device).is_none_or(|d| d.kind != Kind::App) {
                     return Err(Error::NotAllowed);
                 }
-                new = Some(chain);
+                new = Some((chain, instead_of));
             }
         }
         self.proven_by(known_or_restored, proof, now, |tx, account| {
@@ -192,7 +199,11 @@ impl Hub {
                 if !all.any(|l| l.info.current && l.info.id == *push.list) {
                     return Err(Error::NotAllowed);
                 }
-            } else if let Some(chain) = &new {
+            } else if let Some((chain, instead_of)) = &new {
+                let current = before.iter().find(|l| l.info.current);
+                if current.map(|l| l.info.id) != **instead_of {
+                    return Err(Error::Changed);
+                }
                 insert(tx, account.id, chain, now)?;
                 if !before.is_empty() {
                     tell(tx, account.id, now, Event::ListRestarted, "")?;
