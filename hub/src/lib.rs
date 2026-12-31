@@ -30,6 +30,7 @@ use rusqlite::{Connection, OptionalExtension as _, Transaction, TransactionBehav
 pub use admin::{AccountInfo, InvitationInfo};
 pub use attempts::Turn;
 pub use lists::{ListInfo, Push, Put};
+pub use restore::Shown;
 pub use login::{Access, Change, DeviceInfo, Event, Invitation, NewLogin, Notice, Proof};
 use secrets::Password;
 
@@ -96,7 +97,7 @@ impl std::fmt::Display for Error {
             Error::Changed => "the list has changed in the meantime",
             Error::Held => "a device is being removed, try again in a minute",
             Error::List(e) => return write!(f, "the list: {e}"),
-            Error::Exists => "there is a hub or backup already",
+            Error::Exists => "there is a hub or backup already, or an unfinished one",
             Error::Newer => "the hub's folder belongs to a newer version",
             Error::Storage(e) => return write!(f, "the hub's storage: {e}"),
         })
@@ -274,7 +275,7 @@ impl Hub {
     /// Opens the hub's folder, or makes it.
     pub fn open(folder: &Path) -> Result<Self> {
         let file = folder.join(FILE);
-        create_private(folder, &file).map_err(io)?;
+        create_private(folder, &file, false).map_err(io)?;
         let mut db = open_file(&file)?;
         db.pragma_update(None, "journal_mode", "WAL")?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -329,10 +330,12 @@ impl Hub {
 /// Only the hub's own user may read it. SQLite gives its other files the
 /// rights of the first. On Windows the folder's rights count; the installer
 /// sets them.
-fn create_private(folder: &Path, file: &Path) -> std::io::Result<()> {
+///
+/// `new`: it must not be there yet.
+fn create_private(folder: &Path, file: &Path, new: bool) -> std::io::Result<std::fs::File> {
     let (mut dir, mut open) = (std::fs::DirBuilder::new(), std::fs::OpenOptions::new());
     dir.recursive(true);
-    open.append(true).create(true);
+    open.append(true).create(true).create_new(new);
     #[cfg(unix)]
     {
         use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
@@ -340,8 +343,7 @@ fn create_private(folder: &Path, file: &Path) -> std::io::Result<()> {
         open.mode(0o600);
     }
     dir.create(folder)?;
-    open.open(file)?;
-    Ok(())
+    open.open(file)
 }
 
 /// Names are compared without case, and simple enough not to look alike.

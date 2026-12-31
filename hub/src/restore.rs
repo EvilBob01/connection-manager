@@ -6,46 +6,89 @@
 //! user has confirmed the list of devices, with password and code.
 
 use std::fs::File;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use connection_manager_trust::chain::Update;
-use connection_manager_trust::keys::DeviceId;
+use connection_manager_trust::keys::{DeviceId, Kind};
 use rusqlite::{Connection, Transaction, params};
 
-use crate::lists::{Push, hold_for_removal, lists};
+use crate::lists::{Push, hold_for_removal, insert, lists, read_new};
 use crate::login::{known_or_restored, remove_device};
 use crate::{
-    Error, Event, FILE, Hub, Proof, Result, Time, create_private, device_account, io, open_file,
-    tell,
+    Error, Event, FILE, Hub, Proof, Result, Time, create_private, device_account, io, lock,
+    open_file, tell,
 };
 
-/// Makes a new file. It is marked first and gets its name last, so that
-/// nothing that stops halfway leaves one that is not marked.
-fn make(
-    folder: &Path,
-    name: &str,
-    now: Time,
-    fill: impl FnOnce(&Path) -> Result<()>,
-) -> Result<()> {
-    // SQLite would mix what is left of an older one with the new one.
-    for end in ["", "-wal", "-journal"] {
-        if folder.join(format!("{name}{end}")).exists() {
-            return Err(Error::Exists);
-        }
+/// The list of trusted devices that the user was shown.
+pub enum Shown<'a> {
+    /// Neither the hub nor the device has one.
+    NoList,
+    /// The hub's current one, with the entries that the hub lacks, perhaps
+    /// none.
+    Current(Push<'a>),
+    /// The whole chain of one that the hub does not know, because it was
+    /// started after the backup.
+    New(&'a [Vec<u8>]),
+}
+
+/// Deletes the file at the end, if it still has this name: it holds all the
+/// secrets of the hub.
+struct Unfinished(PathBuf);
+
+impl Drop for Unfinished {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
     }
-    let unfinished = folder.join(format!("{name}.unfinished"));
-    create_private(folder, &unfinished).map_err(io)?;
-    let file = File::options().write(true).open(&unfinished).map_err(io)?;
-    file.set_len(0).map_err(io)?;
-    fill(&unfinished)?;
-    let mut db = open_file(&unfinished)?;
+}
+
+fn beside(file: &Path, end: &str) -> PathBuf {
+    let mut name = file.as_os_str().to_owned();
+    name.push(end);
+    name.into()
+}
+
+/// SQLite would mix what is left of an older one with a new one.
+fn check_free(file: &Path) -> Result<()> {
+    let exists = |end| beside(file, end).symlink_metadata().is_ok();
+    if ["", "-wal", "-journal"].into_iter().any(exists) {
+        return Err(Error::Exists);
+    }
+    Ok(())
+}
+
+/// Makes a new file. It is marked first and gets its name last, so that
+/// nothing that stops halfway leaves one that is not marked. If the computer
+/// stops, the unfinished file stays, and has to be deleted by hand.
+fn make(folder: &Path, name: &str, now: Time, fill: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+    let done = folder.join(name);
+    check_free(&done)?;
+    let path = beside(&done, ".unfinished");
+    // Not one that is there: somebody else may be able to read it.
+    let file = create_private(folder, &path, true).map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => Error::Exists,
+        _ => io(e),
+    })?;
+    // Declared first, so that everything is closed when it deletes the file.
+    let unfinished = Unfinished(path);
+    let file = file;
+    fill(&unfinished.0)?;
+    let mut db = open_file(&unfinished.0)?;
     // Leaves no other files, also if it stops here.
     db.pragma_update(None, "journal_mode", "MEMORY")?;
+    let state: String = db.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
+    if state != "ok" {
+        return Err(io(std::io::Error::other("the backup is damaged")));
+    }
     mark(&mut db, now)?;
     db.close().map_err(|(_, e)| e)?;
     file.sync_all().map_err(io)?;
     drop(file);
-    std::fs::rename(&unfinished, folder.join(name)).map_err(io)
+    // A hub may have been started meanwhile.
+    check_free(&done)?;
+    std::fs::rename(&unfinished.0, &done).map_err(io)?;
+    #[cfg(unix)]
+    File::open(folder).and_then(|f| f.sync_all()).map_err(io)?;
+    Ok(())
 }
 
 fn mark(db: &mut Connection, now: Time) -> Result<()> {
@@ -67,7 +110,9 @@ impl Hub {
     pub fn back_up(&self, folder: &Path, name: &str, now: Time) -> Result<()> {
         make(folder, name, now, |file| {
             let file = file.to_str().ok_or(Error::BadName)?;
-            crate::lock(&self.db).execute("VACUUM INTO ?", [file])?;
+            // Over a connection of its own, so that nobody has to wait.
+            let hub = PathBuf::from(lock(&self.db).path().ok_or(Error::BadName)?);
+            open_file(&hub)?.execute("VACUUM INTO ?", [file])?;
             Ok(())
         })
     }
@@ -75,6 +120,11 @@ impl Hub {
     /// Makes a hub from a backup, in a folder that has none. For a command on
     /// the hub's own machine. **Never put a backup back in another way.**
     pub fn restore(backup: &Path, folder: &Path, now: Time) -> Result<Self> {
+        // The rest of a hub in use, or that stopped, is in another file.
+        if beside(backup, "-wal").exists() || beside(backup, "-journal").exists() {
+            let e = std::io::Error::other("this is the file of a hub, not a backup");
+            return Err(io(e));
+        }
         make(folder, FILE, now, |file| {
             let mut from = File::open(backup).map_err(io)?;
             let mut to = File::options().write(true).open(file).map_err(io)?;
@@ -84,18 +134,16 @@ impl Hub {
         Self::open(folder)
     }
 
-    /// After a restore, the user has looked at the list of devices. Before
-    /// that the device brings its own chain up to date with [`Hub::lists`] and
-    /// [`Hub::chain`], which it may read already.
+    /// After a restore, the user has looked at the devices: those in the list
+    /// of trusted devices and those of [`Hub::devices`]. Before that, the
+    /// device gets what it lacks with [`Hub::lists`] and [`Hub::chain`].
     ///
-    /// `push` is for the current list, with the entries that the hub lacks,
-    /// perhaps none. Leave it out only if the hub has no list. `lost` are
-    /// devices that the user does not have any more. They are off the hub at
-    /// once, and the next step is to remove them from the list.
+    /// `lost` are devices that the user does not have any more. They are off
+    /// the hub at once, and the next step is to remove them from the list.
     pub fn confirm(
         &self,
         proof: Proof,
-        push: Option<&Push>,
+        shown: &Shown,
         lost: &[DeviceId],
         now: Time,
     ) -> Result<()> {
@@ -112,37 +160,46 @@ impl Hub {
                 .ok_or(Error::NotAllowed)
         };
         self.step(who)?;
-        let pushed = match push {
-            Some(push) => {
-                let (_, pushed) = self.check_push(&device, push, &who)?;
-                match pushed.update {
+        let (mut pushed, mut new) = (None, None);
+        match shown {
+            Shown::NoList => {}
+            Shown::Current(push) => {
+                let (_, checked) = self.check_push(&device, push, &who)?;
+                match checked.update {
                     // The user has not seen all devices.
                     Update::Behind => return Err(Error::Changed),
                     // Also a new device, whose user has only the recovery key.
                     Update::Same => {}
-                    Update::Extended | Update::Repaired => pushed.check_sender(&device)?,
+                    Update::Extended | Update::Repaired => checked.check_sender(&device)?,
                 }
-                pushed.check_overview(push)?;
-                Some((pushed, push))
+                checked.check_overview(push)?;
+                pushed = Some((checked, push));
             }
-            None => None,
-        };
+            Shown::New(entries) => {
+                let chain = self.check_chain(&device, || read_new(&device, entries))?;
+                if chain.device(&device).is_none_or(|d| d.kind != Kind::App) {
+                    return Err(Error::NotAllowed);
+                }
+                new = Some(chain);
+            }
+        }
         self.proven_by(known_or_restored, proof, now, |tx, account| {
             who(tx)?;
-            match &pushed {
-                Some((pushed, push)) => {
-                    let done = pushed.take(tx, account.id, &device, push, now)?;
-                    done.ok_or(Error::Changed)?;
-                    let all = lists(tx, account.id)?;
-                    if !all
-                        .iter()
-                        .any(|l| l.info.current && l.info.id == *push.list)
-                    {
-                        return Err(Error::NotAllowed);
-                    }
+            let before = lists(tx, account.id)?;
+            if let Some((pushed, push)) = &pushed {
+                let done = pushed.take(tx, account.id, &device, push, now)?;
+                done.ok_or(Error::Changed)?;
+                let mut all = lists(tx, account.id)?.into_iter();
+                if !all.any(|l| l.info.current && l.info.id == *push.list) {
+                    return Err(Error::NotAllowed);
                 }
-                None if lists(tx, account.id)?.is_empty() => {}
-                None => return Err(Error::Changed),
+            } else if let Some(chain) = &new {
+                insert(tx, account.id, chain, now)?;
+                if !before.is_empty() {
+                    tell(tx, account.id, now, Event::ListRestarted, "")?;
+                }
+            } else if !before.is_empty() {
+                return Err(Error::Changed);
             }
             let sql = "UPDATE accounts SET restored = 0 WHERE id = ?";
             tx.execute(sql, [account.id])?;

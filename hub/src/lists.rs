@@ -197,12 +197,8 @@ impl Pushed {
         }
         // After a restore, the hub may learn of a device and its removal at once.
         let before = self.old.devices().iter().map(|d| d.id);
-        for gone in before.chain(self.new.added_since(self.keep)) {
-            if self.new.device(&gone).is_none() && device_account(tx, &gone)? == Some(account) {
-                remove_device(tx, &gone, now)?;
-            }
-        }
-        Ok(())
+        let devices = before.chain(self.new.added_since(self.keep));
+        take_off(tx, account, &self.new, devices, now)
     }
 }
 
@@ -274,7 +270,7 @@ fn store(tx: &Transaction, row: i64, chain: &Chain, keep: usize) -> Result<()> {
 }
 
 /// The first chain of a new list. The device that sends it must be in it.
-fn read_new(device: &DeviceId, entries: &[Vec<u8>]) -> Result<Chain> {
+pub(crate) fn read_new(device: &DeviceId, entries: &[Vec<u8>]) -> Result<Chain> {
     let chain = Chain::check_new(entries)?;
     if chain.device(device).is_none() {
         return Err(Error::NotAllowed);
@@ -282,7 +278,7 @@ fn read_new(device: &DeviceId, entries: &[Vec<u8>]) -> Result<Chain> {
     Ok(chain)
 }
 
-fn insert(tx: &Transaction, account: i64, chain: &Chain) -> Result<()> {
+pub(crate) fn insert(tx: &Transaction, account: i64, chain: &Chain, now: Time) -> Result<()> {
     if list(tx, account, chain.account()).is_ok() {
         return Err(Error::NotAllowed);
     }
@@ -301,7 +297,24 @@ fn insert(tx: &Transaction, account: i64, chain: &Chain) -> Result<()> {
                 .then(|| Overview::default().to_bytes()),
         ],
     )?;
-    store(tx, tx.last_insert_rowid(), chain, 0)
+    store(tx, tx.last_insert_rowid(), chain, 0)?;
+    take_off(tx, account, chain, chain.added_since(0), now)
+}
+
+/// Those that are not in the list any more go off the hub too.
+fn take_off(
+    tx: &Transaction,
+    account: i64,
+    chain: &Chain,
+    devices: impl IntoIterator<Item = DeviceId>,
+    now: Time,
+) -> Result<()> {
+    for gone in devices {
+        if chain.device(&gone).is_none() && device_account(tx, &gone)? == Some(account) {
+            remove_device(tx, &gone, now)?;
+        }
+    }
+    Ok(())
 }
 
 fn entries(tx: &Transaction, row: i64, from: i64, most: usize) -> Result<Vec<Vec<u8>>> {
@@ -333,7 +346,7 @@ impl Hub {
     /// Checking a long chain takes a while. Each device can do one at a time,
     /// so that somebody with an endless chain does not keep others waiting,
     /// and a thief not the user with the recovery key.
-    fn check_chain<T>(&self, device: &DeviceId, work: impl FnOnce() -> Result<T>) -> Result<T> {
+    pub(crate) fn check_chain<T>(&self, device: &DeviceId, work: impl FnOnce() -> Result<T>) -> Result<T> {
         if !lock(&self.checking).insert(*device) {
             return Err(Error::Busy);
         }
@@ -447,7 +460,7 @@ impl Hub {
             if access(tx, device, now)?.account != account || current(tx, account)?.is_some() {
                 return Err(Error::NotAllowed);
             }
-            insert(tx, account, &chain)
+            insert(tx, account, &chain, now)
         })
     }
 
@@ -464,7 +477,7 @@ impl Hub {
             if old.kind(tx, &device)? != Some(Kind::App) {
                 return Err(Error::NotAllowed);
             }
-            insert(tx, account.id, &chain)?;
+            insert(tx, account.id, &chain, now)?;
             tell(tx, account.id, now, Event::ListRestarted, "")
         })
     }

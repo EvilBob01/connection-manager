@@ -201,7 +201,7 @@ pub(crate) fn access(tx: &Transaction, device: &DeviceId, now: Time) -> Result<A
     })
 }
 
-/// The account whose list of devices this device may read. After a restore it
+/// The account whose devices this device may see. After a restore it
 /// needs that before the user can confirm it, and every device had it anyway.
 pub(crate) fn reader(tx: &Transaction, device: &DeviceId, now: Time) -> Result<i64> {
     let account = known_or_restored(tx, device)?;
@@ -621,9 +621,10 @@ impl Hub {
         })
     }
 
-    /// The user's own devices.
+    /// The user's own devices, also those that are not trusted. Works before
+    /// [`Hub::confirm`], as the user has to see them for that.
     pub fn devices(&self, device: &DeviceId, now: Time) -> Result<Vec<DeviceInfo>> {
-        self.step(|tx| devices(tx, access(tx, device, now)?.account))
+        self.step(|tx| devices(tx, reader(tx, device, now)?))
     }
 
     /// What happened to the user's account after the notice `after`.

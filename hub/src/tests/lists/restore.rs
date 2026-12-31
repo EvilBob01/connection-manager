@@ -37,16 +37,30 @@ impl Lists {
         entries: &[Vec<u8>],
         lost: &[DeviceId],
     ) -> Result<()> {
-        let push = Push {
+        self.confirm_with(by, &Shown::Current(self.sent(from, entries)), lost)
+    }
+
+    fn sent<'a>(&'a self, from: usize, entries: &'a [Vec<u8>]) -> Push<'a> {
+        Push {
             list: self.chain.account(),
             from,
             entries,
             overview: None,
             revision: None,
-        };
+        }
+    }
+
+    fn confirm_with(&self, by: &DeviceKeys, shown: &Shown, lost: &[DeviceId]) -> Result<()> {
         let code = self.s.bob.code(NOW);
-        let proof = self.proof(by, &code);
-        self.hub().confirm(proof, Some(&push), lost, NOW)
+        self.hub().confirm(self.proof(by, &code), shown, lost, NOW)
+    }
+
+    fn ann_confirms(&self) {
+        let hub = self.hub();
+        as_person(hub, &self.s.ann, NOW, |p| {
+            hub.confirm(p, &Shown::NoList, &[], NOW)
+        })
+        .unwrap();
     }
 
     /// With a third device in the list.
@@ -68,7 +82,6 @@ fn nothing_works_until_the_devices_are_confirmed() {
     let (pc, phone, list) = (l.pc.id(), l.phone.id(), *l.chain.account());
     let hub = l.hub();
     marked(hub.access(&pc, NOW));
-    marked(hub.devices(&pc, NOW));
     marked(hub.notices(&pc, 0, NOW));
     marked(hub.first_backup_codes(&pc, NOW));
     marked(hub.leave(&pc, NOW));
@@ -93,6 +106,7 @@ fn nothing_works_until_the_devices_are_confirmed() {
     // Only what leads to it.
     assert_eq!(l.stored(), l.chain.entries());
     assert_eq!(l.info().length, 2);
+    assert_eq!(hub.devices(&pc, NOW).unwrap().len(), 3);
     unknown(hub.lists(&device(), NOW));
 }
 
@@ -114,10 +128,7 @@ fn confirming_opens_the_account_and_no_other() {
     assert!(l.put(&l.phone, &l.item("a", 1, "x"), None).unwrap());
 
     marked(l.hub().access(&l.s.ann.device, NOW));
-    as_person(l.hub(), &l.s.ann, NOW, |p| {
-        l.hub().confirm(p, None, &[], NOW)
-    })
-    .unwrap();
+    l.ann_confirms();
     let all = l.hub().accounts(&l.s.ann.device, NOW).unwrap();
     assert!(all.iter().all(|a| !a.restored));
     // Once is enough.
@@ -127,10 +138,7 @@ fn confirming_opens_the_account_and_no_other() {
 #[test]
 fn an_administrator_sees_who_has_not_confirmed() {
     let l = restored();
-    as_person(l.hub(), &l.s.ann, NOW, |p| {
-        l.hub().confirm(p, None, &[], NOW)
-    })
-    .unwrap();
+    l.ann_confirms();
     let all = l.hub().accounts(&l.s.ann.device, NOW).unwrap();
     let all: Vec<_> = all.iter().map(|a| (&a.name[..], a.restored)).collect();
     assert_eq!(all, [("ann", false), ("bob", true)]);
@@ -139,20 +147,14 @@ fn an_administrator_sees_who_has_not_confirmed() {
 #[test]
 fn confirming_needs_password_and_code() {
     let l = restored();
-    let push = Push {
-        list: l.chain.account(),
-        from: 2,
-        entries: &[],
-        overview: None,
-        revision: None,
-    };
+    let push = Shown::Current(l.sent(2, &[]));
     let wrong = l.s.bob.wrong_code(NOW);
     let proof = l.proof(&l.phone, &wrong);
-    refused(l.hub().confirm(proof, Some(&push), &[], NOW));
+    refused(l.hub().confirm(proof, &push, &[], NOW));
     let code = l.s.bob.code(NOW);
     let mut proof = l.proof(&l.pc, &code);
     proof.password = OTHER;
-    refused(l.hub().confirm(proof, Some(&push), &[], NOW));
+    refused(l.hub().confirm(proof, &push, &[], NOW));
     marked(l.hub().access(&l.pc.id(), NOW));
 }
 
@@ -202,10 +204,124 @@ fn the_user_has_to_see_all_devices_first() {
     changed(l.confirm(&l.pc, 1, &[], &[]));
     changed(l.confirm(&l.pc, 9, &[], &[]));
     // An app that knows no list, though there is one.
-    let code = l.s.bob.code(NOW);
-    let proof = l.proof(&l.pc, &code);
-    changed(l.hub().confirm(proof, None, &[], NOW));
+    changed(l.confirm_with(&l.pc, &Shown::NoList, &[]));
     marked(l.hub().access(&l.pc.id(), NOW));
+}
+
+#[test]
+fn a_removed_device_that_never_was_trusted_is_seen() {
+    let mut l = lists();
+    let tablet = DeviceKeys::new();
+    on_hub(&l.s, &l.s.bob, &tablet);
+    let backup = back_up(&l);
+    l.hub().cut_off(&l.pc.id(), &tablet.id(), NOW).unwrap();
+    restore(&mut l, &backup);
+    let all = l.hub().devices(&l.pc.id(), NOW).unwrap();
+    assert!(all.iter().any(|d| d.id == tablet.id()));
+    l.confirm(&l.pc, 2, &[], &[tablet.id()]).unwrap();
+    assert!(!l.is_on_hub(&tablet));
+}
+
+/// The backup is from before Bob had a list.
+fn before_the_list() -> (Lists, DeviceKeys) {
+    let mut l = lists();
+    l.hub()
+        .step(|tx| {
+            for table in ["chain", "trusted", "items", "lists"] {
+                tx.execute(&format!("DELETE FROM {table}"), [])?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let backup = back_up(&l);
+    restore(&mut l, &backup);
+    let thief = DeviceKeys::new();
+    on_hub(&l.s, &l.s.bob, &thief);
+    (l, thief)
+}
+
+#[test]
+fn a_list_started_since_the_backup_counts() {
+    let (mut l, thief) = before_the_list();
+    // Since then, a device was trusted and removed again.
+    let device = thief.device("Lost", Kind::App);
+    let entry = l.chain.add(&l.pc, device).unwrap();
+    l.take(entry);
+    let nothing = Overview::default().hash();
+    let entry = l.chain.remove(&l.pc, &[thief.id()], nothing).unwrap();
+    l.take(entry);
+
+    let shown = Shown::New(l.chain.entries());
+    not_allowed(l.confirm_with(&thief, &shown, &[]));
+    l.confirm_with(&l.pc, &shown, &[]).unwrap();
+    assert_eq!(l.stored(), l.chain.entries());
+    assert!(!l.is_on_hub(&thief));
+    assert!(l.is_on_hub(&l.phone));
+    let told = events(l.hub(), &l.s.bob, NOW);
+    assert!(!told.contains(&Event::ListRestarted));
+}
+
+#[test]
+fn a_list_restarted_since_the_backup_counts() {
+    let l = restored();
+    // The laptop is in the new list, and the hub has never seen it.
+    let laptop = DeviceKeys::new();
+    let (chain, _) = Chain::start(&laptop, "Laptop").unwrap();
+    on_hub(&l.s, &l.s.bob, &laptop);
+    let mut forged = chain.entries().to_vec();
+    *forged[0].last_mut().unwrap() ^= 1;
+    let forged = l.confirm_with(&laptop, &Shown::New(&forged), &[]);
+    assert!(matches!(forged, Err(Error::List(_))));
+    // One that the hub knows is not new.
+    not_allowed(l.confirm_with(&l.pc, &Shown::New(l.chain.entries()), &[]));
+
+    let lost = [l.pc.id(), l.phone.id()];
+    l.confirm_with(&laptop, &Shown::New(chain.entries()), &lost)
+        .unwrap();
+    let all = l.hub().lists(&laptop.id(), NOW).unwrap();
+    assert_eq!((all[0].id, all[0].current), (*l.chain.account(), false));
+    assert_eq!((all[1].id, all[1].current), (*chain.account(), true));
+    assert!(!l.is_on_hub(&l.pc) && !l.is_on_hub(&l.phone));
+    let told = l.hub().notices(&laptop.id(), 0, NOW).unwrap();
+    assert!(told.iter().any(|n| n.event == Event::ListRestarted));
+}
+
+#[test]
+fn a_browser_does_not_bring_a_new_list() {
+    let l = restored();
+    let browser = DeviceKeys::new();
+    on_hub(&l.s, &l.s.bob, &browser);
+    let key = DeviceKeys::new();
+    let (mut chain, _) = Chain::start(&key, "PC").unwrap();
+    let entry = chain
+        .add(&key, browser.device("Browser", Kind::Browser))
+        .unwrap();
+    let all = [chain.entries(), &[entry]].concat();
+    chain.update(&all).unwrap();
+    not_allowed(l.confirm_with(&browser, &Shown::New(chain.entries()), &[]));
+}
+
+#[test]
+fn an_old_list_is_not_the_one_to_confirm() {
+    let mut l = lists();
+    l.restart();
+    let backup = back_up(&l);
+    restore(&mut l, &backup);
+    not_allowed(l.confirm(&l.pc, 2, &[], &[]));
+    marked(l.hub().access(&l.pc.id(), NOW));
+}
+
+#[test]
+fn the_recovery_key_works_while_confirming() {
+    let mut l = restored();
+    let new = DeviceKeys::new();
+    on_hub(&l.s, &l.s.bob, &new);
+    let stay = [new.device("New", Kind::App)];
+    let nothing = Overview::default().hash();
+    l.chain.repair(&l.recovery, &stay, nothing).unwrap();
+    l.confirm(&new, 2, &l.chain.entries()[2..], &[]).unwrap();
+    assert!(!l.is_on_hub(&l.pc) && !l.is_on_hub(&l.phone));
+    assert!(l.is_on_hub(&new));
 }
 
 #[test]
@@ -266,7 +382,7 @@ fn two_devices_that_confirm_at_once_do_not_undo_each_other() {
             password: PASSWORD,
             code: &code,
         };
-        hub.confirm(proof, Some(&push), &[phone], NOW).unwrap();
+        hub.confirm(proof, &Shown::Current(push), &[phone], NOW).unwrap();
     });
     unknown(l.confirm(&l.phone, 2, &[], &[pc]));
     assert!(l.is_on_hub(&l.pc));
@@ -286,7 +402,7 @@ fn invitations_from_before_do_not_work() {
 fn a_reset_helps_whoever_had_a_new_password() {
     let l = restored();
     let hub = l.hub();
-    as_person(hub, &l.s.ann, NOW, |p| hub.confirm(p, None, &[], NOW)).unwrap();
+    l.ann_confirms();
     let secret = reset(hub, &l.s.ann, "bob", true, NOW).unwrap();
     let new = Person {
         name: "Bob",
@@ -297,18 +413,82 @@ fn a_reset_helps_whoever_had_a_new_password() {
     // The devices still have to be confirmed, with the new login.
     marked(hub.access(&l.pc.id(), NOW));
     refused(l.confirm(&l.pc, 2, &[], &[]));
-    let push = Push {
-        list: l.chain.account(),
-        from: 2,
-        entries: &[],
-        overview: None,
-        revision: None,
-    };
+    let push = Shown::Current(l.sent(2, &[]));
     as_person(hub, &new, NOW + 10, |p| {
-        hub.confirm(p, Some(&push), &[], NOW + 10)
+        hub.confirm(p, &push, &[], NOW + 10)
     })
     .unwrap();
     assert!(l.is_on_hub(&l.pc));
+}
+
+#[test]
+fn an_administrator_with_a_new_password_gets_in_again() {
+    let l = restored();
+    let secret = l.hub().invite_reset_here("ann", true, NOW).unwrap();
+    let new = Person {
+        name: "Ann",
+        code_secret: secrets::random(),
+        device: device(),
+    };
+    new.accept(l.hub(), &secret, NOW).unwrap();
+    // The old login no longer works.
+    let hub = l.hub();
+    let old = as_person(hub, &l.s.ann, NOW, |p| {
+        hub.confirm(p, &Shown::NoList, &[], NOW)
+    });
+    refused(old);
+    as_person(hub, &new, NOW, |p| {
+        hub.confirm(p, &Shown::NoList, &[l.s.ann.device], NOW)
+    })
+    .unwrap();
+    assert!(hub.access(&new.device, NOW).unwrap().admin);
+    unknown(hub.access(&l.s.ann.device, NOW));
+    unknown(hub.invite_reset_here("nobody", true, NOW));
+}
+
+#[test]
+fn a_backup_can_be_restored_again() {
+    let mut l = lists();
+    let backup = back_up(&l);
+    let mut seen = vec![l.hub().access(&l.pc.id(), NOW).unwrap().generation];
+    for _ in 0..2 {
+        restore(&mut l, &backup);
+        l.confirm(&l.pc, 2, &[], &[]).unwrap();
+        seen.push(l.hub().access(&l.pc.id(), NOW).unwrap().generation);
+    }
+    assert!(seen[0] != seen[1] && seen[1] != seen[2] && seen[0] != seen[2]);
+}
+
+#[test]
+fn a_backup_does_not_stop_the_hub() {
+    let l = lists();
+    let folder = tempfile::tempdir().unwrap();
+    std::thread::scope(|scope| {
+        let work = scope.spawn(|| {
+            for n in 0..50 {
+                let item = l.item(&n.to_string(), 1, "x");
+                assert!(l.put(&l.pc, &item, None).unwrap());
+            }
+        });
+        for n in 0..5 {
+            let name = format!("{n}.db");
+            l.hub().back_up(folder.path(), &name, NOW).unwrap();
+        }
+        work.join().unwrap();
+    });
+    for n in 0..5 {
+        let new = tempfile::tempdir().unwrap();
+        let file = folder.path().join(format!("{n}.db"));
+        let hub = Hub::restore(&file, new.path(), NOW).unwrap();
+        let info = hub.lists(&l.pc.id(), NOW).unwrap().pop().unwrap();
+        let sql = "SELECT COUNT(*) FROM items";
+        let items: i64 = hub
+            .step(|tx| Ok(tx.query_row(sql, [], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(info.revision, items);
+    }
+    // Only the finished files are left.
+    assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 5);
 }
 
 #[test]
@@ -355,6 +535,15 @@ fn nothing_is_overwritten() {
     std::fs::write(left.path().join("hub.db-wal"), "old").unwrap();
     let mixed = Hub::restore(&file, left.path(), NOW);
     assert!(matches!(mixed, Err(Error::Exists)));
+    // Somebody else may have made this one, to read what is written.
+    let trap = tempfile::tempdir().unwrap();
+    std::fs::write(trap.path().join("hub.db.unfinished"), "").unwrap();
+    let trapped = Hub::restore(&file, trap.path(), NOW);
+    assert!(matches!(trapped, Err(Error::Exists)));
+    // The file of a hub in use is not all of it.
+    let used = l.s.folder.path().join("hub.db");
+    let new = tempfile::tempdir().unwrap();
+    assert!(Hub::restore(&used, new.path(), NOW).is_err());
 }
 
 #[test]
@@ -366,10 +555,14 @@ fn a_restore_that_failed_leaves_no_hub() {
     let good = backup.path().join(NAME);
     let mut half = std::fs::read(&good).unwrap();
     half.truncate(5000);
-    for content in [&b""[..], b"something else", &half] {
+    // Still the right size, but a part in the middle is gone.
+    let mut hole = std::fs::read(&good).unwrap();
+    let page = hole.len() / 2 / 4096 * 4096;
+    hole[page..page + 4096].fill(0xA5);
+    for content in [&b""[..], b"something else", &half, &hole] {
         std::fs::write(&bad, content).unwrap();
         assert!(Hub::restore(&bad, folder.path(), NOW).is_err());
-        assert!(!folder.path().join("hub.db").exists());
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
     }
     assert!(Hub::restore(&backup.path().join("none"), folder.path(), NOW).is_err());
     // The next attempt works.

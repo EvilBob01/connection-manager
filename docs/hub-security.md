@@ -326,20 +326,24 @@ backup itself is marked too, in case somebody just copies it back. A restore wor
 one that stops halfway leaves no hub.
 
 - **Until the user has confirmed the list of devices,** the devices of a marked account can do nothing else on the hub:
-  no sessions, no list, no broker. Otherwise a stolen device could use the hub again. They can only read the list of
-  devices, which they need for confirming it, and which each of them had anyway. A new device can log in with password
+  no sessions, no list, no broker. Otherwise a stolen device could use the hub again. They can only see the devices,
+  which the user has to look at. A new device can log in with password
   and code, and then has to wait like the others.
-- The user confirms on one of the devices, with password and code. The app shows the devices in the list and asks
-  whether one of them was lost or removed. Those are off the hub in the same step, before any device can do something,
+- The user confirms on one of the devices, with password and code. The app shows the devices in the list, and those that are only on the
+  hub, and asks whether one of them was lost or removed. Those are off the hub in the same step, before any device can do something,
   and the app then removes them from the list. A device that lacks entries of the backup has to fetch them first, so
   that the user sees all devices. The chain of this device then counts, after the hub has checked its
   signatures, its order and that it continues the one in the backup.
+- If the list was started after the backup, the hub does not know it, and the device sends the whole chain. It then
+  becomes the current one, as with a lost recovery key, but no device has to be trusted in the older list: perhaps none
+  of those is left. Password and code are needed anyway.
 - A device that is not trusted can confirm too, but not change the list. Otherwise a user who has only the recovery key
   left could not go on.
 - All devices are told which one confirmed. The administrator sees who has not done it yet.
 - If the password or code was changed since the backup, the old ones are back. The user then confirms with a reset
   invitation from the administrator instead, and then with the new password and code. Whoever knows the old ones could
   confirm first, so the guide tells administrators to reset these accounts right away.
+  For their own, a command on the hub's machine makes the reset invitation, before the hub is started.
 - The hub tells every device to fetch the whole saved list once, as the device cannot tell what is new. Otherwise it
   could miss changes.
 - The device sends its whole copy of the saved list, because the hub's own copy is older.
