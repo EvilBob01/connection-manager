@@ -163,7 +163,7 @@ impl Hub {
 
     /// For a [`crate::Proof`], with a count of its own for each known device.
     pub fn turn_of(&self, device: &DeviceId, now: Time) -> Result<Turn> {
-        self.step(|tx| crate::login::known(tx, device).map(|_| ()))?;
+        self.step(|tx| crate::login::known_or_restored(tx, device).map(|_| ()))?;
         self.queue(vec![Key::Device(*device)], now)
     }
 

@@ -14,7 +14,7 @@ Check the state below against GitHub before relying on it, and update or delete 
 | SSH to old switches and servers, in the browser and Android versions | On `main` (pull request 12), **not released** |
 | Hub | In progress, not usable: libraries `trust/` and `hub/` on `main`, not part of any program |
 
-Work paused on 2026-12-30 with nothing half done: no open pull request, and the builds of `main` pass. Two branches
+On 2026-12-31 pull request 18 (backups and restoring them) waits for the owner. The builds of `main` pass. Two branches
 are not merged and are not meant to be, `iroh-test` and `switch-test`; they hold the programs of the two trials.
 
 ### Checked on a real phone (Android 13, arm64)
@@ -56,14 +56,15 @@ In this order:
 | 2. Keys, list of trusted devices, encrypted entries, approval with six digits: `trust/` | Done (pull request 14) |
 | 2. Accounts, invitations, logins, administrators: `hub/` | Done (pull request 15) |
 | 2. Storage of both lists, removing a device from another one: `hub/` | Done (pull request 16) |
-| 2. Restoring a backup | Not begun; the only part left that needs no connection |
+| 2. Making and restoring a backup: `hub/` | Pull request 18, waits for the owner; then all parts left need the connection |
 | 2. The connection, and everything after it | Not begun; waits for the trial of iroh |
 
 - **Trial of iroh:** the program is in `trials/iroh-test` on the branch `iroh-test`; its builds are the artifacts of that
   branch's latest run on GitHub. What was measured so far is in the design under *How it could work*.
-- **Restoring a backup:** the rules are in `docs/hub-security.md` under *The hub's folder*. It is a command that marks
-  each account and cancels open invitations. A marked account can do nothing until its user has confirmed the list of
-  devices with password and code. The hub also has to tell each device to fetch the whole saved list once.
+- **Restoring a backup:** `hub/src/restore.rs`, and the rules in `docs/hub-security.md` under *The hub's folder*. Left
+  for the program and the apps: the commands on the hub's machine, the screen that shows the devices, and fetching the
+  whole saved list when `Access::generation` changes. The guide has to say: confirm on the device with the newest list,
+  reset accounts whose password was changed since the backup, and delete a left-over `.unfinished` file.
 - **Left for the connection:** messages between two devices during an approval, cards for several hubs, statements of
   which change a device has seen, moving to a hub with a new key. `hub/` trusts that whoever calls it has proven the
   device's key, and expects its caller to limit how many calls wait; see the start of `hub/src/lib.rs`.

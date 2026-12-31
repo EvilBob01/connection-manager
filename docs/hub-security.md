@@ -317,23 +317,44 @@ It holds the hub key, accounts, password hashes, code secrets, device lists, enc
 hub's system user can read it. **A backup of it is as sensitive as the hub.** If one is lost, the administrator needs a
 new hub key and everybody needs a new password and code.
 
+**Making a backup** is a command of the hub, also while it runs. Copying the folder of a running hub can give a broken
+copy.
+
 **Restoring a backup** is a command of the hub, which marks every account as restored and cancels all open invitations.
-Otherwise a device that was removed since the backup would be trusted again, and could remove the others first.
+Otherwise a device that was removed since the backup would be trusted again, and could remove the others first. The
+backup itself is marked too, in case somebody just copies it back. A restore works only in a folder without a hub, and
+one that stops halfway leaves no hub. If the computer itself stops, a file named `.unfinished` stays. It is as sensitive
+as the backup and has to be deleted before the next attempt. Only the hub's system user may write to the folders used.
 
 - **Until the user has confirmed the list of devices,** the devices of a marked account can do nothing else on the hub:
-  no sessions, no list, no broker. Otherwise a stolen device could use the hub again.
-- The user confirms on one of the devices, with password and code. The app shows the devices in the list and asks
-  whether one of them was lost or removed. The chain of this device then counts, after the hub has checked its
-  signatures, its order and that it continues the one in the backup.
+  no sessions, no saved entries, no broker. Otherwise a stolen device could use the hub again. They can only enter a
+  code and see the devices and the signed chain, which the user has to look at. A new device can log in with password
+  and code, and then has to wait like the others.
+- The user confirms on one of the devices, with password and code. The app shows the devices in the list, and those that
+  are only on the hub, and asks whether one of them was lost or removed. Those are off the hub in the same step, before
+  any device can do something, and the app then removes them from the list. A device that lacks entries of the backup has
+  to fetch them first, so that the user sees all devices. The chain of this device then counts, after the hub has
+  checked its signatures, its order and that it continues the one in the backup.
+- If the list was started after the backup, the hub does not know it, and the device sends the whole chain. It then
+  becomes the current one, as with a lost recovery key, but no device has to be trusted in the older list: perhaps none
+  of those is left. Password and code are needed anyway. The user is shown the hub's list too, and a list that was
+  deleted before the backup is refused. **Such a user has to confirm on a device that has the newer list.** Once the
+  older one is confirmed, only a device trusted in it can start again; without one, the backup has to be restored again.
+  The app asks for this, and the guide says it.
+- A device that is not trusted can confirm too, but not change the list. Otherwise a user who has only the recovery key
+  left could not go on.
+- All devices are told which one confirmed. The administrator sees who has not done it yet.
 - If the password or code was changed since the backup, the old ones are back. The user then confirms with a reset
-  invitation from the administrator instead.
+  invitation from the administrator instead, and then with the new password and code. Whoever knows the old ones could
+  confirm first, so the guide tells administrators to reset these accounts right away. For their own, a command on the
+  hub's machine makes the reset invitation, before the hub is started.
 - The hub tells every device to fetch the whole saved list once, as the device cannot tell what is new. Otherwise it
   could miss changes.
 - The device sends its whole copy of the saved list, because the hub's own copy is older.
 - Devices that know a different branch of the chain refuse this one and tell the user. The recovery key settles it.
 - What only the hub knew is lost and has to be done again, and the guide lists it: devices and accounts the
   administrator removed, new passwords, used backup codes.
-- A hub that was put back by copying its folder, without the command, cannot know it. The guide warns of this.
+- A hub that was put back from a copy of its folder, without the command, cannot know it. The guide warns of this.
 
 ## Building blocks
 

@@ -20,6 +20,8 @@ pub struct AccountInfo {
     pub name: String,
     pub admin: bool,
     pub disabled: bool,
+    /// Has not confirmed the devices since the hub was restored.
+    pub restored: bool,
     pub devices: Vec<DeviceInfo>,
 }
 
@@ -105,11 +107,41 @@ fn invite(
     Ok(secret)
 }
 
+fn reset(
+    tx: &Transaction,
+    inviter: Option<i64>,
+    account: &Account,
+    keep_devices: bool,
+    now: Time,
+) -> Result<Zeroizing<[u8; 32]>> {
+    let sql = "UPDATE invitations SET cancelled = 1 WHERE account = ? AND used IS NULL";
+    tx.execute(sql, [account.id])?;
+    invite(tx, inviter, Some(account.id), false, keep_devices, now)
+}
+
 impl Hub {
     /// For the installer, and for a command on the hub's own machine when no
     /// administrator can log in. **Never offer this over a connection.**
     pub fn invite_first(&self, now: Time) -> Result<Zeroizing<[u8; 32]>> {
         self.step(|tx| invite(tx, None, None, true, true, now))
+    }
+
+    /// The same for somebody who has an account, for example an administrator
+    /// whose login was changed after the backup that was just restored.
+    pub fn invite_reset_here(
+        &self,
+        name: &str,
+        keep_devices: bool,
+        now: Time,
+    ) -> Result<Zeroizing<[u8; 32]>> {
+        self.step(|tx| {
+            let account = named(tx, name)?;
+            // The invitation would not work.
+            if account.disabled {
+                return Err(Error::NotAllowed);
+            }
+            reset(tx, None, &account, keep_devices, now)
+        })
     }
 
     pub fn invite(&self, proof: Proof, make_admin: bool, now: Time) -> Result<Zeroizing<[u8; 32]>> {
@@ -135,9 +167,7 @@ impl Hub {
             if account.id == me.id {
                 return Err(Error::NotAllowed);
             }
-            let sql = "UPDATE invitations SET cancelled = 1 WHERE account = ? AND used IS NULL";
-            tx.execute(sql, [account.id])?;
-            invite(tx, Some(me.id), Some(account.id), false, keep_devices, now)
+            reset(tx, Some(me.id), &account, keep_devices, now)
         })
     }
 
@@ -182,8 +212,9 @@ impl Hub {
     pub fn accounts(&self, device: &DeviceId, now: Time) -> Result<Vec<AccountInfo>> {
         self.step(|tx| {
             admin(tx, device, now)?;
-            let mut query =
-                tx.prepare("SELECT id, name, admin, disabled FROM accounts ORDER BY name")?;
+            let mut query = tx.prepare(
+                "SELECT id, name, admin, disabled, restored FROM accounts ORDER BY name",
+            )?;
             let mut rows = query.query([])?;
             let mut all = Vec::new();
             while let Some(r) = rows.next()? {
@@ -191,6 +222,7 @@ impl Hub {
                     name: r.get(1)?,
                     admin: r.get(2)?,
                     disabled: r.get(3)?,
+                    restored: r.get(4)?,
                     devices: devices(tx, r.get(0)?)?,
                 });
             }

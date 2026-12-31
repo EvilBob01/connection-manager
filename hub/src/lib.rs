@@ -1,6 +1,7 @@
 //! The hub: who may use it, and what it keeps for them. Accounts by
 //! invitation, logins with password and code, known devices, what an
-//! administrator can do, and the lists of trusted devices and of sessions.
+//! administrator can do, the lists of trusted devices and of sessions, and
+//! backups.
 //! The design and its reasons are in docs/hub-security.md.
 //!
 //! Nothing here opens a connection. **A [`DeviceId`] passed in must have been
@@ -12,6 +13,7 @@ mod admin;
 mod attempts;
 mod lists;
 mod login;
+mod restore;
 mod secrets;
 #[cfg(test)]
 mod tests;
@@ -29,6 +31,7 @@ pub use admin::{AccountInfo, InvitationInfo};
 pub use attempts::Turn;
 pub use lists::{ListInfo, Push, Put};
 pub use login::{Access, Change, DeviceInfo, Event, Invitation, NewLogin, Notice, Proof};
+pub use restore::Shown;
 use secrets::Password;
 
 /// Seconds since 1970.
@@ -44,6 +47,9 @@ pub enum Error {
     Unknown,
     /// The device is known, but has to enter a code again.
     CodeNeeded,
+    /// The hub was restored from a backup. The user has to look at the list of
+    /// devices first: [`Hub::confirm`].
+    Restored,
     /// Before the turn.
     TooEarly,
     /// Too many logins wait already for this address or device, or this device
@@ -66,6 +72,8 @@ pub enum Error {
     Held,
     /// What the device sent for one of the lists is not right.
     List(connection_manager_trust::Error),
+    /// There is a file already, and it is not overwritten.
+    Exists,
     /// The folder was written by a newer version.
     Newer,
     Storage(rusqlite::Error),
@@ -77,6 +85,7 @@ impl std::fmt::Display for Error {
             Error::Refused => "the name, password or code is wrong",
             Error::Unknown => "not known here",
             Error::CodeNeeded => "a new code is needed",
+            Error::Restored => "the hub was restored, confirm your devices first",
             Error::TooEarly => "too early, wait for the turn",
             Error::Busy => "too much at once, try again later",
             Error::NotAllowed => "not allowed",
@@ -88,6 +97,7 @@ impl std::fmt::Display for Error {
             Error::Changed => "the list has changed in the meantime",
             Error::Held => "a device is being removed, try again in a minute",
             Error::List(e) => return write!(f, "the list: {e}"),
+            Error::Exists => "there is a hub or backup already, or an unfinished one",
             Error::Newer => "the hub's folder belongs to a newer version",
             Error::Storage(e) => return write!(f, "the hub's storage: {e}"),
         })
@@ -108,15 +118,23 @@ impl From<connection_manager_trust::Error> for Error {
     }
 }
 
+/// For what goes wrong with files outside of SQLite.
+fn io(e: std::io::Error) -> Error {
+    Error::Storage(rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
+}
+
+const FILE: &str = "hub.db";
 const VERSION: i64 = 1;
 const TABLES: &str = "
 CREATE TABLE hub (
     one INTEGER PRIMARY KEY CHECK (one = 1),
     -- After how many days a device must enter a code again; 0 is never.
     code_days INTEGER NOT NULL,
-    refused INTEGER NOT NULL
+    refused INTEGER NOT NULL,
+    -- Another one after each restore.
+    generation INTEGER NOT NULL
 ) STRICT;
-INSERT INTO hub VALUES (1, 0, 0);
+INSERT INTO hub VALUES (1, 0, 0, random());
 CREATE TABLE accounts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL UNIQUE,
@@ -126,6 +144,8 @@ CREATE TABLE accounts (
     code_step INTEGER NOT NULL,
     admin INTEGER NOT NULL,
     disabled INTEGER NOT NULL DEFAULT 0,
+    -- The user has not confirmed the devices yet.
+    restored INTEGER NOT NULL DEFAULT 0,
     -- Wrong codes from unknown devices, after the right password.
     wrong INTEGER NOT NULL DEFAULT 0,
     locked INTEGER NOT NULL DEFAULT 0,
@@ -169,6 +189,12 @@ CREATE TABLE notices (
     about TEXT NOT NULL
 ) STRICT;
 CREATE INDEX notices_account ON notices (account, id);
+-- So that a device that missed it does not bring one back.
+CREATE TABLE deleted_lists (
+    account INTEGER NOT NULL REFERENCES accounts,
+    list BLOB NOT NULL,
+    PRIMARY KEY (account, list)
+) STRICT;
 CREATE TABLE lists (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     account INTEGER NOT NULL REFERENCES accounts,
@@ -239,26 +265,30 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+fn open_file(file: &Path) -> Result<Connection> {
+    let db = Connection::open(file)?;
+    db.busy_timeout(Duration::from_secs(10))?;
+    db.pragma_update(None, "synchronous", "FULL")?;
+    db.pragma_update(None, "foreign_keys", true)?;
+    db.pragma_update(None, "secure_delete", true)?;
+    match db.pragma_query_value(None, "user_version", |r| r.get(0))? {
+        0..=VERSION => Ok(db),
+        _ => Err(Error::Newer),
+    }
+}
+
 impl Hub {
     /// Opens the hub's folder, or makes it.
     pub fn open(folder: &Path) -> Result<Self> {
-        let file = folder.join("hub.db");
-        create_private(folder, &file)
-            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-        let mut db = Connection::open(&file)?;
-        db.busy_timeout(Duration::from_secs(10))?;
+        let file = folder.join(FILE);
+        create_private(folder, &file, false).map_err(io)?;
+        let mut db = open_file(&file)?;
         db.pragma_update(None, "journal_mode", "WAL")?;
-        db.pragma_update(None, "synchronous", "FULL")?;
-        db.pragma_update(None, "foreign_keys", true)?;
-        db.pragma_update(None, "secure_delete", true)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        match tx.pragma_query_value(None, "user_version", |r| r.get(0))? {
-            0 => {
-                tx.execute_batch(TABLES)?;
-                tx.pragma_update(None, "user_version", VERSION)?;
-            }
-            VERSION => {}
-            _ => return Err(Error::Newer),
+        // Read again, as two programs may do this at once.
+        if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 0 {
+            tx.execute_batch(TABLES)?;
+            tx.pragma_update(None, "user_version", VERSION)?;
         }
         tx.commit()?;
         Ok(Self {
@@ -306,10 +336,12 @@ impl Hub {
 /// Only the hub's own user may read it. SQLite gives its other files the
 /// rights of the first. On Windows the folder's rights count; the installer
 /// sets them.
-fn create_private(folder: &Path, file: &Path) -> std::io::Result<()> {
+///
+/// `new`: it must not be there yet.
+fn create_private(folder: &Path, file: &Path, new: bool) -> std::io::Result<std::fs::File> {
     let (mut dir, mut open) = (std::fs::DirBuilder::new(), std::fs::OpenOptions::new());
     dir.recursive(true);
-    open.append(true).create(true);
+    open.append(true).create(true).create_new(new);
     #[cfg(unix)]
     {
         use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
@@ -317,8 +349,7 @@ fn create_private(folder: &Path, file: &Path) -> std::io::Result<()> {
         open.mode(0o600);
     }
     dir.create(folder)?;
-    open.open(file)?;
-    Ok(())
+    open.open(file)
 }
 
 /// Names are compared without case, and simple enough not to look alike.
